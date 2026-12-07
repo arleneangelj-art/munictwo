@@ -5,6 +5,7 @@
   "private": true,
   "description": "MUNÉ Clinic website and appointment portal",
   "scripts": {
+    "build": "node scripts/build-vercel.js",
     "start": "node server.js",
     "migrate:supabase": "node scripts/migrate-to-supabase.js"
   },
