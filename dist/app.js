@@ -1649,8 +1649,41 @@
     if (currentUser.role === "patient" && (item.patientId !== currentUser.id || status !== "cancelled")) return notify("You do not have permission to change this appointment.");
     if (currentUser.role === "doctor" && (item.doctorId !== currentUser.id || status !== "completed")) return notify("You do not have permission to change this appointment.");
     if (["admin", "secretary"].includes(currentUser.role) && !["confirmed", "completed", "cancelled"].includes(status)) return notify("You do not have permission to make that change.");
+    const previousStatus = item.status;
+    if (serverAuthMode && navigator.onLine) {
+      try {
+        const result = await apiRequest(`/api/appointments/${encodeURIComponent(id)}/status`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status })
+        });
+        if (readOfflineQueue()) {
+          const updated = result.data.appointments.find((appointment) => appointment.id === id);
+          if (!updated) throw new Error("The updated appointment was not returned by the server.");
+          item.status = updated.status;
+          databaseVersion = result.version;
+        } else {
+          applyServerState(result);
+          offlineMode = false;
+          cacheOnlineState();
+        }
+        render();
+        notify(`Appointment ${status}.`);
+        return;
+      } catch (error) {
+        if (!isTemporaryNetworkError(error) || offlineConflict) throw error;
+      }
+    }
+    if (offlineConflict) {
+      return notify("Resolve the saved offline changes before making appointment changes while offline.");
+    }
     item.status = status;
-    await saveData();
+    try {
+      await saveData();
+    } catch (error) {
+      item.status = previousStatus;
+      throw error;
+    }
     render();
     notify(`Appointment ${status}.`);
   }
@@ -1785,7 +1818,7 @@
       event.preventDefault();
       handleAction(button).catch((error) => {
         console.error("Unable to complete this action.", error);
-        notify("We couldn’t complete that request. Please try again.");
+        notify(error.message || "We couldn’t complete that request. Please try again.");
       });
       return;
     }

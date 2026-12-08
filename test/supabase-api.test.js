@@ -133,6 +133,108 @@ test("patient consultation requests retry concurrent state updates without losin
   }
 });
 
+test("appointment status updates retry revision conflicts without overwriting newer clinic data", async () => {
+  const savedFetch = global.fetch;
+  const env = {
+    SUPABASE_URL: process.env.SUPABASE_URL,
+    SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY,
+    SESSION_SECRET: process.env.SESSION_SECRET
+  };
+  const secret = "test-session-secret-with-at-least-thirty-two-bytes";
+  const passwordHash = "stored-test-password-hash";
+  const admin = {
+    id: "admin-1",
+    firstName: "Clinic",
+    lastName: "Admin",
+    email: "admin@example.com",
+    role: "admin",
+    active: true,
+    passwordHash
+  };
+  let storedData = {
+    users: [admin],
+    services: [],
+    homepageTreatments: [],
+    appointments: [{
+      id: "appt-confirm",
+      patientId: "patient-1",
+      doctorId: "doctor-1",
+      serviceId: "svc-1",
+      date: "2030-01-01",
+      time: "09:00",
+      notes: "",
+      status: "pending",
+      createdAt: "2029-12-01T00:00:00.000Z"
+    }],
+    photos: [],
+    contactInquiries: [],
+    availability: {},
+    clinicSchedule: { open: true, hours: "" },
+    clinicInfo: { address: "Original address" }
+  };
+  let revision = 8;
+  let simulateConcurrentUpdate = true;
+  let saveAttempts = 0;
+  process.env.SUPABASE_URL = "https://supabase.test";
+  process.env.SUPABASE_SERVICE_ROLE_KEY = "service-role-test-key";
+  process.env.SESSION_SECRET = secret;
+
+  const encodedHeader = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
+  const encodedPayload = Buffer.from(JSON.stringify({
+    sub: admin.id,
+    exp: Math.floor(Date.now() / 1000) + 3600,
+    pwdv: createHash("sha256").update(passwordHash).digest("hex")
+  })).toString("base64url");
+  const unsignedToken = `${encodedHeader}.${encodedPayload}`;
+  const signature = createHmac("sha256", secret).update(unsignedToken).digest("base64url");
+  const cookie = `mune_session=${unsignedToken}.${signature}`;
+
+  global.fetch = async (input, options) => {
+    const url = new URL(input);
+    if (url.pathname === "/rest/v1/clinic_app_state" && options.method === "GET") {
+      return new Response(JSON.stringify([{ payload: storedData, revision }]), { status: 200 });
+    }
+    if (url.pathname === "/rest/v1/rpc/mune_save_state" && options.method === "POST") {
+      saveAttempts += 1;
+      const request = JSON.parse(options.body);
+      if (simulateConcurrentUpdate) {
+        simulateConcurrentUpdate = false;
+        storedData = structuredClone(storedData);
+        storedData.clinicInfo.address = "Newer online address";
+        revision += 1;
+        return new Response(JSON.stringify({ message: "Clinic data changed in another session.", code: "40001" }), { status: 409 });
+      }
+      assert.equal(request.p_expected_revision, revision);
+      storedData = request.p_payload;
+      revision += 1;
+      return new Response(JSON.stringify(revision), { status: 200 });
+    }
+    throw new Error(`Unexpected Supabase request: ${options.method} ${url.pathname}`);
+  };
+
+  try {
+    const result = await handleSupabaseApi({
+      method: "PATCH",
+      route: "appointments/appt-confirm/status",
+      headers: { cookie, host: "clinic.test", origin: "https://clinic.test" },
+      body: Buffer.from(JSON.stringify({ status: "confirmed" }))
+    });
+    const responseBody = JSON.parse(result.body.toString("utf8"));
+    assert.equal(result.status, 200);
+    assert.equal(saveAttempts, 2);
+    assert.equal(revision, 10);
+    assert.equal(storedData.appointments[0].status, "confirmed");
+    assert.equal(storedData.clinicInfo.address, "Newer online address");
+    assert.equal(responseBody.data.appointments[0].status, "confirmed");
+  } finally {
+    global.fetch = savedFetch;
+    for (const [name, value] of Object.entries(env)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+});
+
 test("photo uploads create the storage bucket when Supabase reports it missing", async () => {
   const savedFetch = global.fetch;
   const env = {
