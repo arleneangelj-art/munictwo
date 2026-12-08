@@ -288,10 +288,10 @@ td strong { color: var(--ink); font-size: 13px; font-weight: 600; }
 .auth-password-field { display: grid; gap: 7px; }
 .password-input-wrap { position: relative; }
 .password-input-wrap .input { padding-right: 48px; }
-.password-toggle { position: absolute; top: 50%; right: 9px; display: grid; width: 32px; height: 32px; place-items: center; transform: translateY(-50%); border: 0; background: transparent; color: var(--muted); cursor: pointer; }
-.password-toggle:hover { color: var(--gold); }
+.password-toggle { position: absolute; z-index: 1; top: 50%; right: 6px; display: grid; width: 36px; height: 36px; place-items: center; transform: translateY(-50%); border: 0; border-radius: 2px; background: var(--white); color: var(--ink); cursor: pointer; }
+.password-toggle:hover { background: var(--sand); color: var(--gold); }
 .password-toggle:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
-.password-toggle svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.password-toggle svg { display: block; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
 .password-toggle .eye-hidden, .password-toggle[aria-pressed="true"] .eye-visible { display: none; }
 .password-toggle[aria-pressed="true"] .eye-hidden { display: block; }
 .back-home { position: absolute; top: 26px; left: 26px; border: 0; background: transparent; color: var(--ink); font-size: 11px; }
