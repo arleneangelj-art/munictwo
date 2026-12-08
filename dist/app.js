@@ -1158,7 +1158,7 @@
             <div class="form-row"><label class="field">First name<input name="firstName" required value="${esc(currentUser.firstName)}" /></label><label class="field">Last name<input name="lastName" required value="${esc(currentUser.lastName)}" /></label></div>
             <label class="field">Email address<input type="email" name="email" required value="${esc(currentUser.email)}" /></label>
             <label class="field">Phone number<input type="tel" name="phone" value="${esc(currentUser.phone || "")}" /></label>
-            <label class="field">Date of birth<input type="date" name="birthDate" value="${esc(currentUser.birthDate || "")}" /></label>
+            <label class="field">Date of birth<input type="date" name="birthDate" max="${dateInput(0)}" value="${esc(currentUser.birthDate || "")}" /></label>
             <div><button class="button button-dark" type="submit">Save changes</button></div>
           </form>
         </div>
@@ -1655,6 +1655,10 @@
       const email = values.email.trim().toLowerCase();
       if (!validEmail(email)) return notify("Enter a valid email address.");
       if (data.users.some((user) => user.id !== currentUser.id && user.email === email)) return notify("That email address is already associated with another account.");
+      const birthDate = String(values.birthDate || "").trim();
+      if (birthDate && (!isValidDateOnly(birthDate) || birthDate > dateInput(0))) {
+        return notify("Enter a valid date of birth that is not in the future.");
+      }
       const file = values.profilePhoto && values.profilePhoto.name ? values.profilePhoto : null;
       let profilePhoto;
       let profilePhotoId;
@@ -1679,8 +1683,25 @@
         if (imageUrls[profilePhotoId]) URL.revokeObjectURL(imageUrls[profilePhotoId]);
         imageUrls[profilePhotoId] = URL.createObjectURL(file);
       }
-      Object.assign(currentUser, { firstName: values.firstName.trim(), lastName: values.lastName.trim(), email, phone: values.phone.trim(), birthDate: values.birthDate });
-      await saveData();
+      const changes = {
+        firstName: values.firstName.trim(),
+        lastName: values.lastName.trim(),
+        email,
+        phone: values.phone.trim(),
+        birthDate
+      };
+      const storedUser = data.users.find((user) => user.id === currentUser.id);
+      const previousUser = storedUser ? { ...storedUser } : null;
+      const previousCurrentUser = { ...currentUser };
+      Object.assign(currentUser, changes);
+      if (storedUser && storedUser !== currentUser) Object.assign(storedUser, changes);
+      try {
+        await saveData();
+      } catch (error) {
+        Object.assign(currentUser, previousCurrentUser);
+        if (storedUser && previousUser) Object.assign(storedUser, previousUser);
+        throw error;
+      }
       if (form.dataset.previewUrl) URL.revokeObjectURL(form.dataset.previewUrl);
       render();
       return notify(file ? "Your profile and photo have been updated." : "Your profile has been updated.");

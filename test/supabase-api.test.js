@@ -125,6 +125,7 @@ test("patient consultation requests retry concurrent state updates without losin
 
     const staleProfileData = structuredClone(data);
     staleProfileData.users.find((item) => item.id === user.id).firstName = "Patricia";
+    staleProfileData.users.find((item) => item.id === user.id).birthDate = "1990-06-15";
     const profileUpdate = await handleSupabaseApi({
       ...request,
       method: "PUT",
@@ -133,7 +134,18 @@ test("patient consultation requests retry concurrent state updates without losin
     });
     assert.equal(profileUpdate.status, 200);
     assert.equal(storedData.users.find((item) => item.id === user.id).firstName, "Patricia");
+    assert.equal(storedData.users.find((item) => item.id === user.id).birthDate, "1990-06-15");
     assert.equal(storedData.appointments.find((item) => item.id === "appt-existing").status, "confirmed");
+    const invalidBirthDateData = structuredClone(storedData);
+    invalidBirthDateData.users.find((item) => item.id === user.id).birthDate = "1990-02-31";
+    const invalidBirthDateUpdate = await handleSupabaseApi({
+      ...request,
+      method: "PUT",
+      route: "state",
+      body: Buffer.from(JSON.stringify({ data: invalidBirthDateData, version: revision }))
+    });
+    assert.equal(invalidBirthDateUpdate.status, 400);
+    assert.equal(storedData.users.find((item) => item.id === user.id).birthDate, "1990-06-15");
     const patientPhotoData = structuredClone(storedData);
     patientPhotoData.photos.push({
       id: "patient-profile-photo",
