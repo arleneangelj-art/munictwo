@@ -132,8 +132,7 @@
       return Promise.reject(new Error("Your saved offline changes conflict with newer online data. Download the offline backup before making more changes."));
     }
     if (serverAuthMode && offlineMode) {
-      const queued = { data, version: databaseVersion, userId: currentUser?.id || null, savedAt: new Date().toISOString() };
-      localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(queued));
+      saveOfflineQueue();
       cacheOnlineState();
       return Promise.resolve(true);
     }
@@ -157,8 +156,7 @@
       return true;
     }).catch((error) => {
       if (!isTemporaryNetworkError(error)) throw error;
-      const queued = { data, version: databaseVersion, userId: currentUser?.id || null, savedAt: new Date().toISOString() };
-      localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(queued));
+      saveOfflineQueue();
       cacheOnlineState();
       offlineMode = true;
       notify("Internet unavailable. Changes are saved on this device and will sync when reconnected.");
@@ -167,6 +165,7 @@
   }
 
   async function initializeDatabase() {
+    preserveLegacyOfflineBaseline();
     try {
       const result = await apiRequest("/api/state");
       serverAuthMode = result.authMode === "server";
@@ -236,6 +235,52 @@
     }));
   }
 
+  function readStoredData() {
+    try {
+      const raw = localStorage.getItem(STORE_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch (error) {
+      console.error("Unable to read the last saved clinic data.", error);
+      return null;
+    }
+  }
+
+  function readOfflineQueue() {
+    try {
+      return JSON.parse(localStorage.getItem(OFFLINE_QUEUE_KEY) || "null");
+    } catch (error) {
+      console.error("Unable to read pending offline changes.", error);
+      return null;
+    }
+  }
+
+  function saveOfflineQueue() {
+    const previous = readOfflineQueue();
+    const userId = previous?.userId || currentUser?.id || null;
+    const baseProfile = previous?.baseProfile || (userId
+      ? window.MuneOfflineMerge.capturePatientProfile(readStoredData(), userId)
+      : null);
+    const queued = {
+      data,
+      version: previous ? previous.version : databaseVersion,
+      userId,
+      ...(baseProfile ? { baseProfile } : {}),
+      savedAt: new Date().toISOString()
+    };
+    localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(queued));
+  }
+
+  function preserveLegacyOfflineBaseline() {
+    const queued = readOfflineQueue();
+    if (!queued || queued.baseProfile || !queued.userId) return;
+    const cache = readOfflineCache();
+    if (!cache || Number(cache.version) !== Number(queued.version)) return;
+    const baseProfile = window.MuneOfflineMerge.capturePatientProfile(readStoredData(), queued.userId);
+    if (!baseProfile) return;
+    queued.baseProfile = baseProfile;
+    localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(queued));
+  }
+
   function readOfflineCache() {
     try {
       const raw = localStorage.getItem(OFFLINE_CACHE_KEY);
@@ -256,13 +301,7 @@
   async function syncOfflineChanges() {
     if (!serverAuthMode || !navigator.onLine || offlineMode) return;
     await syncOfflineContacts();
-    let queued;
-    try {
-      queued = JSON.parse(localStorage.getItem(OFFLINE_QUEUE_KEY) || "null");
-    } catch (error) {
-      console.error("Unable to read pending offline changes.", error);
-      return;
-    }
+    const queued = readOfflineQueue();
     if (!queued) {
       await syncOfflineMediaDeletes();
       return;
@@ -279,19 +318,39 @@
         render();
         return;
       }
-      if (latest.version !== queued.version) {
+      let dataToSync = queued.data;
+      let mediaIdsToSync;
+      let profileConflicts = [];
+      if (latest.version !== queued.version && latest.user.role === "patient" && queued.baseProfile) {
+        const merged = window.MuneOfflineMerge.mergePatientProfile(
+          latest.data,
+          queued.data,
+          queued.baseProfile,
+          queued.userId
+        );
+        dataToSync = merged.data;
+        mediaIdsToSync = new Set(merged.mediaIdsToUpload);
+        profileConflicts = merged.conflicts;
+      } else if (latest.version !== queued.version) {
         offlineConflict = true;
         notify("Offline changes are still saved on this device. Newer online changes exist; download the offline backup before resolving the conflict.");
         render();
         return;
       }
-      await syncQueuedMedia(queued.data);
+      await syncQueuedMedia(dataToSync, mediaIdsToSync);
       const result = await apiRequest("/api/state", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(queued)
+        body: JSON.stringify({ ...queued, data: dataToSync })
       });
       applyServerState(result);
+      if (profileConflicts.length) {
+        offlineConflict = true;
+        cacheOnlineState();
+        render();
+        notify("Non-conflicting profile changes synced. Newer online values were kept for conflicts; your offline backup is still available.");
+        return;
+      }
       localStorage.removeItem(OFFLINE_QUEUE_KEY);
       await syncOfflineMediaDeletes();
       offlineMode = false;
@@ -345,11 +404,12 @@
     else localStorage.removeItem(OFFLINE_CONTACT_KEY);
   }
 
-  async function syncQueuedMedia(queuedData) {
+  async function syncQueuedMedia(queuedData, allowedPhotoIds) {
     const records = await getOfflineMediaRecords();
     const pendingIds = new Set((queuedData.photos || []).map((photo) => photo.id));
     for (const item of records) {
-      if (!(item.blob instanceof Blob) || !pendingIds.has(item.id)) continue;
+      if (!(item.blob instanceof Blob) || !pendingIds.has(item.id)
+        || allowedPhotoIds && !allowedPhotoIds.has(item.id)) continue;
       const fileName = item.fileName || item.id;
       await apiRequest(`/api/media/${encodeURIComponent(item.id)}`, {
         method: "PUT",

@@ -5,7 +5,7 @@ const path = require("node:path");
 
 const projectRoot = path.resolve(__dirname, "..");
 const outputDirectory = path.join(projectRoot, "dist");
-const requiredFiles = ["index.html", "app.js", "styles.css"];
+const requiredFiles = ["index.html", "app.js", "offline-merge.js", "styles.css"];
 const imageExtensions = new Set([".avif", ".gif", ".ico", ".jpeg", ".jpg", ".png", ".svg", ".webp"]);
 
 for (const file of requiredFiles) {
