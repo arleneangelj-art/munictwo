@@ -132,3 +132,79 @@ test("patient consultation requests retry concurrent state updates without losin
     }
   }
 });
+
+test("photo uploads create the storage bucket when Supabase reports it missing", async () => {
+  const savedFetch = global.fetch;
+  const env = {
+    SUPABASE_URL: process.env.SUPABASE_URL,
+    SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY,
+    SESSION_SECRET: process.env.SESSION_SECRET
+  };
+  const secret = "test-session-secret-with-at-least-thirty-two-bytes";
+  const passwordHash = "stored-test-password-hash";
+  const admin = {
+    id: "admin-1",
+    email: "admin@example.com",
+    role: "admin",
+    active: true,
+    passwordHash
+  };
+  const data = { users: [admin], photos: [] };
+  const encodedHeader = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
+  const encodedPayload = Buffer.from(JSON.stringify({
+    sub: admin.id,
+    exp: Math.floor(Date.now() / 1000) + 3600,
+    pwdv: createHash("sha256").update(passwordHash).digest("hex")
+  })).toString("base64url");
+  const unsignedToken = `${encodedHeader}.${encodedPayload}`;
+  const signature = createHmac("sha256", secret).update(unsignedToken).digest("base64url");
+  let objectUploadAttempts = 0;
+  let bucketCreationAttempts = 0;
+
+  process.env.SUPABASE_URL = "https://supabase.test";
+  process.env.SUPABASE_SERVICE_ROLE_KEY = "service-role-test-key";
+  process.env.SESSION_SECRET = secret;
+  global.fetch = async (input, options) => {
+    const url = new URL(input);
+    if (url.pathname === "/rest/v1/clinic_app_state" && options.method === "GET") {
+      return new Response(JSON.stringify([{ payload: data, revision: 1 }]), { status: 200 });
+    }
+    if (url.pathname === "/storage/v1/object/clinic-media/photo-1" && options.method === "POST") {
+      objectUploadAttempts += 1;
+      if (objectUploadAttempts === 1) {
+        return new Response(JSON.stringify({ message: "Bucket not found" }), { status: 400 });
+      }
+      return new Response(JSON.stringify({ Key: "clinic-media/photo-1" }), { status: 200 });
+    }
+    if (url.pathname === "/storage/v1/bucket" && options.method === "POST") {
+      bucketCreationAttempts += 1;
+      return new Response(JSON.stringify({ name: "clinic-media" }), { status: 200 });
+    }
+    throw new Error(`Unexpected Supabase request: ${options.method} ${url.pathname}`);
+  };
+
+  try {
+    const result = await handleSupabaseApi({
+      method: "PUT",
+      route: "media/photo-1",
+      headers: {
+        cookie: `mune_session=${unsignedToken}.${signature}`,
+        host: "clinic.test",
+        origin: "https://clinic.test",
+        "content-type": "image/jpeg",
+        "x-media-slot": "homepage-hero"
+      },
+      body: Buffer.from([0xff, 0xd8, 0xff])
+    });
+
+    assert.equal(result.status, 200);
+    assert.equal(bucketCreationAttempts, 1);
+    assert.equal(objectUploadAttempts, 2);
+  } finally {
+    global.fetch = savedFetch;
+    for (const [name, value] of Object.entries(env)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+});
