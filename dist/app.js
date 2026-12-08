@@ -867,7 +867,7 @@
             <div class="contact-details">${contactDetails.map(([label, detail]) => `<div class="contact-item"><span class="gold">✦</span><div><b>${esc(label)}</b>${esc(detail)}</div></div>`).join("")}</div>
           </div>
           <form class="contact-form" data-form="contact"><div class="form-row"><label class="field">Your name<input required name="name" autocomplete="name" placeholder="How should we address you?" /></label><label class="field">Email address<input required type="email" name="email" autocomplete="email" placeholder="you@example.com" /></label></div>
-            <label class="field">What would you like to discuss?<select name="interest"><option>Private consultation</option>${data.services.map((service) => `<option>${esc(service.name)}</option>`).join("")}</select></label>
+            <label class="field">What would you like to discuss?<select name="interest"><option>Facial surgery</option><option>Nose &amp; facial harmony</option><option>Aesthetic treatments</option></select></label>
             <label class="field">A note for our team<textarea name="message" placeholder="Tell us a little about what brings you here"></textarea></label>
             <button class="button button-dark" type="submit">Send an enquiry&nbsp; →</button>
           </form>
