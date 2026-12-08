@@ -131,6 +131,10 @@
     if (serverAuthMode && offlineConflict) {
       return Promise.reject(new Error("Your saved offline changes conflict with newer online data. Download the offline backup before making more changes."));
     }
+    const queued = readOfflineQueue();
+    if (serverAuthMode && queued && queued.userId && queued.userId !== currentUser?.id) {
+      return Promise.reject(new Error("Sign in with the account that owns the saved offline changes before making more changes."));
+    }
     if (serverAuthMode && offlineMode) {
       saveOfflineQueue();
       cacheOnlineState();
@@ -150,17 +154,24 @@
     return apiRequest("/api/state", request).then((result) => {
       applyServerState(result);
       offlineMode = false;
+      cacheOnlineState();
+      if (readOfflineQueue()) return syncOfflineChanges().then(() => true);
       offlineConflict = false;
       localStorage.removeItem(OFFLINE_QUEUE_KEY);
-      cacheOnlineState();
       return true;
     }).catch((error) => {
-      if (!isTemporaryNetworkError(error)) throw error;
-      saveOfflineQueue();
-      cacheOnlineState();
-      offlineMode = true;
-      notify("Internet unavailable. Changes are saved on this device and will sync when reconnected.");
-      return true;
+      if (isTemporaryNetworkError(error)) {
+        saveOfflineQueue();
+        cacheOnlineState();
+        offlineMode = true;
+        notify("Internet unavailable. Changes are saved on this device and will sync when reconnected.");
+        return true;
+      }
+      if (error.status === 409) {
+        saveOfflineQueue();
+        return syncOfflineChanges().then(() => true);
+      }
+      throw error;
     });
   }
 
@@ -191,13 +202,15 @@
         return;
       }
     } catch (error) {
-      if (!HOSTED_APP) throw error;
       const cached = readOfflineCache();
       if (!cached) throw error;
+      if (!HOSTED_APP && cached.authMode !== "server") throw error;
       serverAuthMode = true;
       offlineMode = true;
       databaseVersion = cached.version;
-      data = loadDataFrom(cached.data);
+      const queued = readOfflineQueue();
+      const cachedData = queued && queued.userId === cached.user?.id ? queued.data : cached.data;
+      data = loadDataFrom(cachedData);
       currentUser = cached.user || null;
       canCreateInitialAdmin = false;
     }
@@ -231,6 +244,7 @@
       data,
       version: databaseVersion,
       user: currentUser ? { ...currentUser } : null,
+      authMode: "server",
       cachedAt: new Date().toISOString()
     }));
   }
@@ -257,14 +271,39 @@
   function saveOfflineQueue() {
     const previous = readOfflineQueue();
     const userId = previous?.userId || currentUser?.id || null;
-    const baseProfile = previous?.baseProfile || (userId
-      ? window.MuneOfflineMerge.captureProfileBaseline(readStoredData(), userId)
+    const storedData = readStoredData();
+    let baseProfile = previous?.baseProfile || (userId
+      ? window.MuneOfflineMerge.captureProfileBaseline(storedData, userId)
       : null);
+    let queuedData = data;
+    let baseData = previous ? previous.baseData : storedData;
+    let version = previous ? previous.version : databaseVersion;
+    if (previous && !previous.baseData) {
+      throw new Error("An older offline backup must be resolved before saving more changes.");
+    }
+    if (previous && previous.baseData && !offlineMode) {
+      const onlineWithQueuedChanges = window.MuneOfflineMerge.mergeOfflineChanges(
+        previous.baseData,
+        previous.data,
+        storedData
+      ).data;
+      queuedData = window.MuneOfflineMerge.mergeOfflineChanges(
+        storedData,
+        data,
+        onlineWithQueuedChanges
+      ).data;
+      baseData = storedData;
+      baseProfile = userId
+        ? window.MuneOfflineMerge.captureProfileBaseline(storedData, userId)
+        : null;
+      version = databaseVersion;
+    }
     const queued = {
-      data,
-      version: previous ? previous.version : databaseVersion,
+      data: queuedData,
+      version,
       userId,
       ...(baseProfile ? { baseProfile } : {}),
+      ...(baseData ? { baseData } : {}),
       savedAt: new Date().toISOString()
     };
     localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(queued));
@@ -272,13 +311,24 @@
 
   function preserveLegacyOfflineBaseline() {
     const queued = readOfflineQueue();
-    if (!queued || queued.baseProfile || !queued.userId) return;
+    if (!queued || !queued.userId || queued.baseData) return;
     const cache = readOfflineCache();
     if (!cache || Number(cache.version) !== Number(queued.version)) return;
     const storedData = readStoredData();
-    const baseProfile = window.MuneOfflineMerge.captureProfileBaseline(storedData, queued.userId);
-    if (!baseProfile || !window.MuneOfflineMerge.hasOfflineProfileChanges(queued.data, baseProfile, queued.userId)) return;
-    queued.baseProfile = baseProfile;
+    if (!storedData) return;
+    let updated = false;
+    if (!window.MuneOfflineMerge.sameSnapshot(storedData, queued.data)) {
+      queued.baseData = storedData;
+      updated = true;
+    }
+    if (!queued.baseProfile) {
+      const baseProfile = window.MuneOfflineMerge.captureProfileBaseline(storedData, queued.userId);
+      if (baseProfile && window.MuneOfflineMerge.hasOfflineProfileChanges(queued.data, baseProfile, queued.userId)) {
+        queued.baseProfile = baseProfile;
+        updated = true;
+      }
+    }
+    if (!updated) return;
     localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(queued));
   }
 
@@ -308,70 +358,89 @@
       return;
     }
     try {
-      const latest = await apiRequest("/api/state");
-      if (!latest.user) {
-        notify("Sign in again to sync the changes saved on this device.");
-        return;
-      }
-      if (latest.user.id !== queued.userId) {
-        offlineConflict = true;
-        notify("The offline changes belong to a different account. Download the backup and sign in as that account to sync.");
-        render();
-        return;
-      }
-      let dataToSync = queued.data;
-      let mediaIdsToSync;
-      let versionToSync = queued.version;
-      let profileConflicts = [];
-      if (latest.version !== queued.version && ["admin", "patient"].includes(latest.user.role) && queued.baseProfile) {
-        if (latest.user.role === "admin" && (
-          !window.MuneOfflineMerge.hasOfflineProfileChanges(queued.data, queued.baseProfile, queued.userId)
-          || window.MuneOfflineMerge.hasOtherOfflineChanges(queued.data, queued.baseProfile, queued.userId)
-        )) {
+      let result = null;
+      let mergedConflicts = [];
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const latest = await apiRequest("/api/state");
+        if (!latest.user) {
+          notify("Sign in again to sync the changes saved on this device.");
+          return;
+        }
+        if (latest.user.id !== queued.userId) {
           offlineConflict = true;
-          notify("Other administrator changes are still saved in the offline backup and need review before syncing.");
+          notify("The offline changes belong to a different account. Download the backup and sign in as that account to sync.");
           render();
           return;
         }
-        const merged = window.MuneOfflineMerge.mergeProfileChanges(
-          latest.data,
-          queued.data,
-          queued.baseProfile,
-          queued.userId
-        );
-        dataToSync = latest.user.role === "admin"
-          ? window.MuneOfflineMerge.applyProfileChanges(latest.data, merged.data, queued.userId)
-          : merged.data;
-        mediaIdsToSync = new Set(merged.mediaIdsToUpload);
-        profileConflicts = merged.conflicts;
-        if (latest.user.role === "admin") versionToSync = latest.version;
-      } else if (latest.version !== queued.version) {
-        offlineConflict = true;
-        notify("Offline changes are still saved on this device. Newer online changes exist; download the offline backup before resolving the conflict.");
-        render();
-        return;
+
+        let dataToSync = queued.data;
+        let mediaIdsToSync;
+        let versionToSync = queued.version;
+        mergedConflicts = [];
+        if (Number(latest.version) !== Number(queued.version)) {
+          if (queued.baseData) {
+            const merged = window.MuneOfflineMerge.mergeOfflineChanges(
+              queued.baseData,
+              queued.data,
+              latest.data
+            );
+            dataToSync = merged.data;
+            mediaIdsToSync = new Set(merged.mediaIdsToUpload);
+            mergedConflicts = merged.conflicts;
+            versionToSync = latest.version;
+          } else if (["admin", "patient"].includes(latest.user.role) && queued.baseProfile) {
+            if (latest.user.role === "admin" && (
+              !window.MuneOfflineMerge.hasOfflineProfileChanges(queued.data, queued.baseProfile, queued.userId)
+              || window.MuneOfflineMerge.hasOtherOfflineChanges(queued.data, queued.baseProfile, queued.userId)
+            )) {
+              offlineConflict = true;
+              notify("This older offline backup has no complete merge baseline. Download it and contact support before resolving its non-profile changes.");
+              render();
+              return;
+            }
+            const merged = window.MuneOfflineMerge.mergeProfileChanges(
+              latest.data,
+              queued.data,
+              queued.baseProfile,
+              queued.userId
+            );
+            dataToSync = latest.user.role === "admin"
+              ? window.MuneOfflineMerge.applyProfileChanges(latest.data, merged.data, queued.userId)
+              : merged.data;
+            mediaIdsToSync = new Set(merged.mediaIdsToUpload);
+            mergedConflicts = merged.conflicts;
+            if (latest.user.role === "admin") versionToSync = latest.version;
+          } else {
+            offlineConflict = true;
+            notify("This older offline backup has no complete merge baseline. Download it and contact support before syncing.");
+            render();
+            return;
+          }
+        }
+
+        await syncQueuedMedia(dataToSync, mediaIdsToSync);
+        try {
+          result = await apiRequest("/api/state", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ...queued, data: dataToSync, version: versionToSync })
+          });
+          break;
+        } catch (error) {
+          if (error.status !== 409 || attempt === 2) throw error;
+        }
       }
-      await syncQueuedMedia(dataToSync, mediaIdsToSync);
-      const result = await apiRequest("/api/state", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...queued, data: dataToSync, version: versionToSync })
-      });
+      if (!result) throw new Error("The offline changes could not be confirmed by the server.");
       applyServerState(result);
-      if (profileConflicts.length) {
-        offlineConflict = true;
-        cacheOnlineState();
-        render();
-        notify("Non-conflicting profile changes synced. Newer online values were kept for conflicts; your offline backup is still available.");
-        return;
-      }
       localStorage.removeItem(OFFLINE_QUEUE_KEY);
       await syncOfflineMediaDeletes();
       offlineMode = false;
       offlineConflict = false;
       cacheOnlineState();
       render();
-      notify("Your offline changes have been synced.");
+      notify(mergedConflicts.length
+        ? `Offline changes synced. Local values were kept for ${mergedConflicts.length} conflicting field${mergedConflicts.length === 1 ? "" : "s"}; unrelated online changes were preserved.`
+        : "Your offline changes have been synced.");
     } catch (error) {
       if (isTemporaryNetworkError(error)) {
         offlineMode = true;
@@ -380,7 +449,7 @@
       if (error.status === 409) {
         offlineConflict = true;
         render();
-        notify("Your offline changes are saved on this device, but newer online changes need review before syncing.");
+        notify(error.message || "Your offline changes are saved on this device, but newer online changes need review before syncing.");
         return;
       }
       console.error("Unable to sync offline changes.", error);
@@ -1657,11 +1726,14 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ status })
         });
-        if (readOfflineQueue()) {
+        const hasQueuedChanges = Boolean(readOfflineQueue());
+        if (hasQueuedChanges) {
           const updated = result.data.appointments.find((appointment) => appointment.id === id);
           if (!updated) throw new Error("The updated appointment was not returned by the server.");
           item.status = updated.status;
           databaseVersion = result.version;
+          offlineMode = false;
+          await syncOfflineChanges();
         } else {
           applyServerState(result);
           offlineMode = false;

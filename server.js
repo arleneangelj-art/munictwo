@@ -4,21 +4,29 @@ const fs = require("node:fs");
 const http = require("node:http");
 const path = require("node:path");
 require("dotenv").config();
-const mysql = require("mysql2/promise");
+require("dotenv").config({ path: path.join(__dirname, ".env.supabase") });
 
 const root = __dirname;
 const port = Number(process.env.PORT || 3000);
-const pool = mysql.createPool({
-  host: process.env.DB_HOST || "127.0.0.1",
-  port: Number(process.env.DB_PORT || 3306),
-  user: process.env.DB_USER || "root",
-  password: process.env.DB_PASSWORD || "",
-  database: process.env.DB_NAME || "mune_clinic",
-  waitForConnections: true,
-  connectionLimit: 5,
-  charset: "utf8mb4",
-  dateStrings: true
-});
+const useLocalMysql = process.env.LOCAL_DATABASE === "mysql";
+const pool = useLocalMysql
+  ? require("mysql2/promise").createPool({
+      host: process.env.DB_HOST || "127.0.0.1",
+      port: Number(process.env.DB_PORT || 3306),
+      user: process.env.DB_USER || "root",
+      password: process.env.DB_PASSWORD || "",
+      database: process.env.DB_NAME || "mune_clinic",
+      waitForConnections: true,
+      connectionLimit: 5,
+      charset: "utf8mb4",
+      dateStrings: true
+    })
+  : null;
+if (!useLocalMysql && (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY
+  || !process.env.SESSION_SECRET || Buffer.byteLength(process.env.SESSION_SECRET) < 32)) {
+  throw new Error("Configure SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, and a 32-byte SESSION_SECRET in .env.supabase, or set LOCAL_DATABASE=mysql to use the isolated legacy database.");
+}
+const handleSupabaseApi = useLocalMysql ? null : require("./lib/supabase-api").handleSupabaseApi;
 
 const mimeTypes = {
   ".css": "text/css; charset=utf-8",
@@ -189,6 +197,10 @@ async function replaceState(data, expectedVersion) {
 
 async function serveStatic(request, response, pathname) {
   const relativePath = pathname === "/" ? "index.html" : decodeURIComponent(pathname.slice(1));
+  if (relativePath.split(/[\\/]+/).some((part) => part.startsWith("."))) {
+    sendJson(response, 404, { error: "Not found." });
+    return;
+  }
   const filePath = path.resolve(root, relativePath);
   if (!filePath.startsWith(root + path.sep)) {
     sendJson(response, 403, { error: "Forbidden." });
@@ -213,6 +225,20 @@ async function serveStatic(request, response, pathname) {
 const server = http.createServer(async (request, response) => {
   try {
     const url = new URL(request.url, "http://localhost");
+    if (!useLocalMysql && url.pathname.startsWith("/api/")) {
+      const body = ["GET", "HEAD"].includes(request.method)
+        ? Buffer.alloc(0)
+        : await readBody(request, 5 * 1024 * 1024);
+      const result = await handleSupabaseApi({
+        method: request.method,
+        route: url.pathname.slice("/api/".length),
+        headers: request.headers,
+        body
+      });
+      response.writeHead(result.status, result.headers || {});
+      response.end(result.body);
+      return;
+    }
     if (request.method === "GET" && url.pathname === "/api/state") {
       sendJson(response, 200, await getState());
       return;
@@ -283,7 +309,7 @@ server.listen(port, "127.0.0.1", () => {
 
 async function shutdown() {
   server.close();
-  await pool.end();
+  if (pool) await pool.end();
 }
 
 process.on("SIGINT", shutdown);

@@ -1,20 +1,20 @@
 # MUNÉ Clinic
 
-The app supports **local development with your existing MySQL/SQLyog database** and a separate **Supabase PostgreSQL database when deployed to Vercel**. Local and online data are separate databases. The app does not copy changes between them automatically; use the optional one-time migration steps below to copy local records to an empty Supabase project.
+The app uses **Supabase PostgreSQL as the shared database** for local development and the Vercel deployment. When the network is unavailable, the browser can keep a local cached copy and queue edits for sync when connectivity returns. The existing MySQL/SQLyog database is supported only as an isolated legacy source for a one-time migration; it is not synchronized with Supabase.
 
 ## Run locally
 
-1. Keep your existing `.env` and `mune_clinic` MySQL database unchanged.
+1. Copy `.env.supabase.example` to `.env.supabase` and set your Supabase project URL, private server key, and a random `SESSION_SECRET` of at least 32 bytes. This file is ignored by Git.
 2. In this project folder, run `npm install` once.
 3. Run `npm start`.
 4. Open `http://127.0.0.1:3000`. Do not open `index.html` directly.
 
-The local `server.js` continues to use `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, and `DB_NAME` from `.env`. Vercel does not run this local MySQL server.
+The local server uses the same Supabase project as the live app unless `LOCAL_DATABASE=mysql` is explicitly set in `.env`. Local MySQL mode is isolated and does not sync with Supabase.
 
 ## Set up Supabase
 
-1. Create a Supabase project at [supabase.com](https://supabase.com). Supabase uses **PostgreSQL**, not MySQL; this project uses Supabase only for the online deployment.
-2. In the Supabase dashboard, open **SQL Editor → New query**. Open this project's [`supabase.sql`](./supabase.sql), copy all its contents into the SQL Editor, and click **Run**. This creates the private state table, database functions, and private `clinic-media` image bucket. It does not modify your local MySQL database.
+1. Create a Supabase project at [supabase.com](https://supabase.com). Supabase uses **PostgreSQL**, not MySQL.
+2. In the Supabase dashboard, open **SQL Editor → New query**. Open this project's [`supabase.sql`](./supabase.sql), copy all its contents into the SQL Editor, and click **Run**. This creates the private state table, database functions, and private `clinic-media` image bucket.
 3. From Supabase **Project Settings → API Keys**, copy the Project URL and a private server key: the `service_role` key or a newer `sb_secret_` key. Never use a publishable/anon key for the server, or put a private key in `app.js`, a public file, or GitHub.
 
 If `clinic-media` is missing from an existing deployment, the API will create the private bucket automatically when the next photo is uploaded. Redeploy the updated app for this recovery behavior.
@@ -23,10 +23,10 @@ If `clinic-media` is missing from an existing deployment, the API will create th
 
 This is a **one-time copy**. It reads your local database through the running local app and writes to Supabase. It does not delete or change local MySQL records. Only run it when the Supabase `clinic_app_state` table is empty; it stops rather than overwriting existing online data.
 
-1. Start the local app with `npm start` and leave it running.
-2. Copy `.env.supabase.example` to a new file named `.env.supabase`. Put your Supabase Project URL and private `service_role` key in that file. `.env.supabase` is ignored by Git.
+1. Set `LOCAL_DATABASE=mysql` in `.env` with your existing MySQL connection settings, start the app with `npm start`, and leave it running.
+2. Copy `.env.supabase.example` to `.env.supabase` and set the target Supabase URL and private server key.
 3. Open a second terminal in this project folder and run `npm run migrate:supabase`.
-4. Wait for the success message, then remove `.env.supabase` when finished. Keep the Supabase key private.
+4. Wait for the success message. Keep `.env.supabase` private; remove `LOCAL_DATABASE=mysql` from `.env` after the migration so local development uses the shared Supabase database.
 5. Migrated legacy SHA-256 password hashes are upgraded to stronger hashes when each user next signs in.
 
 If you skip the migration, the live Supabase database starts empty; the first account must be configured as the administrator as described below.
@@ -44,12 +44,13 @@ If you skip the migration, the live Supabase database starts empty; the first ac
 5. Click **Deploy**, then open the Vercel URL. When migrating existing records, sign in with an imported administrator account. For an empty cloud database, create the first administrator using the configured email.
 6. If you change Vercel environment variables, redeploy for them to take effect.
 
-Never add the private Supabase key or session secret to frontend code. The online API reads them only from Vercel's server environment and issues an HttpOnly session cookie.
+Never add the private Supabase key or session secret to frontend code or commit them. The API reads them server-side from Vercel's environment in production and the ignored `.env.supabase` file locally, and issues an HttpOnly session cookie.
 
 ## Offline behavior and limits
 
 - When the Vercel API cannot be reached, an already signed-in user can keep working with the data cached in **that browser on that device**. Pending changes and new photos are saved in that browser and retried after connectivity returns. A visitor cannot create an account or sign in while offline.
-- When a patient or administrator profile is synced after an online update, the app merges non-conflicting profile fields and photos. If the same field or photo changed both online and offline, the online value is kept and the offline backup remains available for review. Other administrator changes keep the full conflict-protection flow and require review before stale changes can sync.
+- When offline edits are synced after online data has changed, the app compares the saved baseline, local edits, and current Supabase data. Local edits win on fields changed in both places; unrelated newer online changes are preserved. Revision races are retried, and the local queue is removed only after Supabase confirms the merged state.
+- Older offline backups created before full merge baselines were stored may not be safe to merge automatically. The app keeps those changes and asks for review instead of guessing and overwriting unrelated data.
 - Offline website access requires the page to have already loaded in the browser. This is not a full offline/PWA install.
 - Browser fallback data is not encrypted and is not shared across devices. Use only a trusted, access-controlled device. Do not rely on browser storage as a backup or use it for real patient data without an appropriate privacy/security review.
-- Local MySQL and Supabase do not live-sync. The migration command copies the local snapshot only once; subsequent local and online edits remain separate.
+- The legacy MySQL mode is separate and does not live-sync. Use it only to prepare a one-time migration; remove `LOCAL_DATABASE=mysql` afterward to use the shared Supabase database locally.

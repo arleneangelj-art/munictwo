@@ -226,6 +226,17 @@ test("appointment status updates retry revision conflicts without overwriting ne
     assert.equal(storedData.appointments[0].status, "confirmed");
     assert.equal(storedData.clinicInfo.address, "Newer online address");
     assert.equal(responseBody.data.appointments[0].status, "confirmed");
+
+    const invalidReopen = structuredClone(storedData);
+    invalidReopen.appointments[0].status = "pending";
+    const rejected = await handleSupabaseApi({
+      method: "PUT",
+      route: "state",
+      headers: { cookie, host: "clinic.test", origin: "https://clinic.test" },
+      body: Buffer.from(JSON.stringify({ data: invalidReopen, version: revision }))
+    });
+    assert.equal(rejected.status, 409);
+    assert.equal(storedData.appointments[0].status, "confirmed");
   } finally {
     global.fetch = savedFetch;
     for (const [name, value] of Object.entries(env)) {
