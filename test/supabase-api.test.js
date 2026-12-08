@@ -303,6 +303,135 @@ test("appointment status updates retry revision conflicts without overwriting ne
   }
 });
 
+test("doctors can update only their own appointments through online and offline sync", async () => {
+  const savedFetch = global.fetch;
+  const env = {
+    SUPABASE_URL: process.env.SUPABASE_URL,
+    SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY,
+    SESSION_SECRET: process.env.SESSION_SECRET
+  };
+  const secret = "test-session-secret-with-at-least-thirty-two-bytes";
+  const passwordHash = "stored-test-password-hash";
+  const admin = { id: "admin-1", firstName: "Clinic", lastName: "Admin", email: "admin@example.com", role: "admin", active: true, passwordHash };
+  const doctor = { id: "doctor-1", firstName: "Dr", lastName: "One", email: "doctor@example.com", role: "doctor", active: true, passwordHash };
+  const otherDoctor = { id: "doctor-2", firstName: "Dr", lastName: "Two", email: "other@example.com", role: "doctor", active: true, passwordHash };
+  const appointment = (id, assignedDoctorId, status) => ({
+    id,
+    patientId: `patient-${id}`,
+    doctorId: assignedDoctorId,
+    serviceId: "svc-1",
+    date: "2030-01-01",
+    time: "09:00",
+    notes: "",
+    status,
+    createdAt: "2029-12-01T00:00:00.000Z"
+  });
+  let storedData = {
+    users: [admin, doctor, otherDoctor],
+    services: [],
+    homepageTreatments: [{
+      title: "Facial surgery",
+      description: "Existing category",
+      offers: [{ name: "Rhinoplasty", description: "Existing treatment" }]
+    }],
+    appointments: [
+      appointment("appt-complete", doctor.id, "pending"),
+      appointment("appt-cancel", doctor.id, "pending"),
+      appointment("appt-cancel-confirmed", doctor.id, "confirmed"),
+      appointment("appt-offline", doctor.id, "pending"),
+      appointment("appt-other", otherDoctor.id, "pending")
+    ],
+    photos: [],
+    contactInquiries: [],
+    availability: {},
+    clinicSchedule: { open: true, hours: "" },
+    clinicInfo: {}
+  };
+  let revision = 1;
+  process.env.SUPABASE_URL = "https://supabase.test";
+  process.env.SUPABASE_SERVICE_ROLE_KEY = "service-role-test-key";
+  process.env.SESSION_SECRET = secret;
+
+  const encodedHeader = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
+  const encodedPayload = Buffer.from(JSON.stringify({
+    sub: doctor.id,
+    exp: Math.floor(Date.now() / 1000) + 3600,
+    pwdv: createHash("sha256").update(passwordHash).digest("hex")
+  })).toString("base64url");
+  const unsignedToken = `${encodedHeader}.${encodedPayload}`;
+  const signature = createHmac("sha256", secret).update(unsignedToken).digest("base64url");
+  const cookie = `mune_session=${unsignedToken}.${signature}`;
+
+  global.fetch = async (input, options) => {
+    const url = new URL(input);
+    if (url.pathname === "/rest/v1/clinic_app_state" && options.method === "GET") {
+      return new Response(JSON.stringify([{ payload: storedData, revision }]), { status: 200 });
+    }
+    if (url.pathname === "/rest/v1/rpc/mune_save_state" && options.method === "POST") {
+      const request = JSON.parse(options.body);
+      assert.equal(request.p_expected_revision, revision);
+      storedData = request.p_payload;
+      revision += 1;
+      return new Response(JSON.stringify(revision), { status: 200 });
+    }
+    throw new Error(`Unexpected Supabase request: ${options.method} ${url.pathname}`);
+  };
+
+  const statusRequest = (id, status) => handleSupabaseApi({
+    method: "PATCH",
+    route: `appointments/${id}/status`,
+    headers: { cookie, host: "clinic.test", origin: "https://clinic.test" },
+    body: Buffer.from(JSON.stringify({ status }))
+  });
+
+  try {
+    assert.equal((await statusRequest("appt-complete", "confirmed")).status, 200);
+    assert.equal((await statusRequest("appt-complete", "completed")).status, 200);
+    assert.equal(storedData.appointments.find((item) => item.id === "appt-complete").status, "completed");
+    assert.equal((await statusRequest("appt-cancel", "cancelled")).status, 200);
+    assert.equal((await statusRequest("appt-cancel-confirmed", "cancelled")).status, 200);
+    assert.equal((await statusRequest("appt-other", "confirmed")).status, 403);
+    assert.equal(storedData.appointments.find((item) => item.id === "appt-other").status, "pending");
+
+    const offlineData = structuredClone(storedData);
+    offlineData.appointments = offlineData.appointments.filter((item) => item.doctorId === doctor.id);
+    offlineData.appointments.find((item) => item.id === "appt-offline").status = "confirmed";
+    offlineData.homepageTreatments[0].title = "Doctor changed category";
+    offlineData.homepageTreatments[0].description = "Doctor changed description";
+    offlineData.homepageTreatments[0].offers[0].description = "Doctor changed an existing treatment";
+    offlineData.homepageTreatments[0].offers.push({ name: "New treatment", description: "Added by doctor" });
+    const offlineSave = await handleSupabaseApi({
+      method: "PUT",
+      route: "state",
+      headers: { cookie, host: "clinic.test", origin: "https://clinic.test" },
+      body: Buffer.from(JSON.stringify({ data: offlineData, version: revision }))
+    });
+    assert.equal(offlineSave.status, 200);
+    assert.equal(storedData.appointments.find((item) => item.id === "appt-offline").status, "confirmed");
+    assert.equal(storedData.homepageTreatments[0].title, "Facial surgery");
+    assert.equal(storedData.homepageTreatments[0].description, "Existing category");
+    assert.equal(storedData.homepageTreatments[0].offers[0].description, "Existing treatment");
+    assert.deepEqual(storedData.homepageTreatments[0].offers[1], { name: "New treatment", description: "Added by doctor" });
+
+    const forgedData = structuredClone(storedData);
+    forgedData.appointments.find((item) => item.id === "appt-other").status = "confirmed";
+    const forgedSave = await handleSupabaseApi({
+      method: "PUT",
+      route: "state",
+      headers: { cookie, host: "clinic.test", origin: "https://clinic.test" },
+      body: Buffer.from(JSON.stringify({ data: forgedData, version: revision }))
+    });
+    assert.equal(forgedSave.status, 403);
+    assert.equal(storedData.appointments.find((item) => item.id === "appt-other").status, "pending");
+  } finally {
+    global.fetch = savedFetch;
+    for (const [name, value] of Object.entries(env)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+});
+
 test("photo uploads create the storage bucket when Supabase reports it missing", async () => {
   const savedFetch = global.fetch;
   const env = {

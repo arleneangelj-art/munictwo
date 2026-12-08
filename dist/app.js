@@ -965,9 +965,29 @@
     const canManage = ["admin", "secretary"].includes(currentUser.role);
     const canDoctor = currentUser.role === "doctor";
     const canPatient = currentUser.role === "patient";
+    const renderActions = (item) => {
+      const doctorCanManage = canDoctor && item.doctorId === currentUser.id;
+      if (item.status === "pending" && (canManage || doctorCanManage)) {
+        return `<button class="button button-outline button-sm" data-action="status" data-id="${item.id}" data-status="confirmed">Confirm</button><button class="text-link" data-action="status" data-id="${item.id}" data-status="cancelled">Cancel</button>`;
+      }
+      if (item.status === "confirmed" && (canManage || doctorCanManage)) {
+        return `<button class="button button-outline button-sm" data-action="status" data-id="${item.id}" data-status="completed">Complete</button><button class="text-link" data-action="status" data-id="${item.id}" data-status="cancelled">Cancel</button>`;
+      }
+      if (item.status === "cancelled" && canManage) {
+        return `<button class="text-link" data-action="reschedule" data-id="${item.id}">Reschedule</button>`;
+      }
+      if (item.status === "completed") return `<span class="muted">—</span>`;
+      if (canPatient && (item.status === "pending" || item.status === "confirmed")) {
+        return `<button class="text-link" data-action="status" data-id="${item.id}" data-status="cancelled">Cancel</button>`;
+      }
+      if (canPatient && item.status === "cancelled") {
+        return `<button class="text-link" data-action="reschedule" data-id="${item.id}">Reschedule</button>`;
+      }
+      return "";
+    };
     return `<div class="toolbar"><div><span class="eyebrow">${currentUser.role === "patient" ? "Your care" : "Clinic management"}</span><h2>${currentUser.role === "patient" ? "Your appointments" : "Appointment schedule"}</h2></div><div class="toolbar-actions">${currentUser.role === "patient" ? "" : `<input class="search-input" data-search="appointments" placeholder="Search patient or service…" aria-label="Search appointments" />`}${currentUser.role !== "doctor" ? `<button class="button button-gold button-sm" data-action="book">＋&nbsp; New appointment</button>` : ""}</div></div>
       <div class="filter-tabs">${["all", "pending", "confirmed", "completed", "cancelled"].map((item) => `<button class="${appointmentFilter === item ? "active" : ""}" data-action="filter-appointments" data-filter="${item}">${item === "all" ? "All appointments" : item[0].toUpperCase() + item.slice(1)}</button>`).join("")}</div>
-      <div class="panel"><div class="table-wrap"><table><thead><tr><th>Date & time</th>${currentUser.role === "patient" ? "<th>Treatment</th><th>Doctor</th>" : "<th>Patient</th><th>Treatment</th><th>Doctor</th>"}<th>Status</th><th>Actions</th></tr></thead><tbody>${items.length ? items.map((item) => `<tr data-searchable="${esc(`${patientName(item.patientId)} ${serviceName(item.serviceId)} ${doctorName(item.doctorId)}`.toLowerCase())}"><td><strong>${dateLabel(item.date)}</strong><br /><span class="muted">${appointmentTime(item.time)}</span></td>${currentUser.role === "patient" ? `<td>${esc(serviceName(item.serviceId))}</td><td>${esc(doctorName(item.doctorId))}</td>` : `<td><strong>${esc(patientName(item.patientId))}</strong><br /><span class="muted">${esc(data.users.find((user) => user.id === item.patientId)?.email || "")}</span></td><td>${esc(serviceName(item.serviceId))}</td><td>${esc(doctorName(item.doctorId))}</td>`}<td><span class="status ${esc(item.status)}">${esc(item.status)}</span></td><td><div class="table-actions">${item.status === "pending" && canManage ? `<button class="button button-outline button-sm" data-action="status" data-id="${item.id}" data-status="confirmed">Confirm</button><button class="text-link" data-action="status" data-id="${item.id}" data-status="cancelled">Cancel</button>` : ""}${item.status === "confirmed" && (canManage || canDoctor) ? `<button class="button button-outline button-sm" data-action="status" data-id="${item.id}" data-status="completed">Complete</button>${canManage ? `<button class="text-link" data-action="status" data-id="${item.id}" data-status="cancelled">Cancel</button>` : ""}` : ""}${item.status === "cancelled" && canManage ? `<button class="text-link" data-action="reschedule" data-id="${item.id}">Reschedule</button>` : ""}${item.status === "completed" ? `<span class="muted">—</span>` : ""}${canPatient && (item.status === "pending" || item.status === "confirmed") ? `<button class="text-link" data-action="status" data-id="${item.id}" data-status="cancelled">Cancel</button>` : ""}${canPatient && item.status === "cancelled" ? `<button class="text-link" data-action="reschedule" data-id="${item.id}">Reschedule</button>` : ""}</div></td></tr>`).join("") : `<tr><td colspan="6"><div class="empty-state">No appointments found.</div></td></tr>`}</tbody></table></div></div>`;
+      <div class="panel"><div class="table-wrap"><table><thead><tr><th>Date & time</th>${currentUser.role === "patient" ? "<th>Treatment</th><th>Doctor</th>" : "<th>Patient</th><th>Treatment</th><th>Doctor</th>"}<th>Status</th><th>Actions</th></tr></thead><tbody>${items.length ? items.map((item) => `<tr data-searchable="${esc(`${patientName(item.patientId)} ${serviceName(item.serviceId)} ${doctorName(item.doctorId)}`.toLowerCase())}"><td><strong>${dateLabel(item.date)}</strong><br /><span class="muted">${appointmentTime(item.time)}</span></td>${currentUser.role === "patient" ? `<td>${esc(serviceName(item.serviceId))}</td><td>${esc(doctorName(item.doctorId))}</td>` : `<td><strong>${esc(patientName(item.patientId))}</strong><br /><span class="muted">${esc(data.users.find((user) => user.id === item.patientId)?.email || "")}</span></td><td>${esc(serviceName(item.serviceId))}</td><td>${esc(doctorName(item.doctorId))}</td>`}<td><span class="status ${esc(item.status)}">${esc(item.status)}</span></td><td><div class="table-actions">${renderActions(item)}</div></td></tr>`).join("") : `<tr><td colspan="6"><div class="empty-state">No appointments found.</div></td></tr>`}</tbody></table></div></div>`;
   }
 
   function renderPatients() {
@@ -992,7 +1012,7 @@
 
   function renderDoctorsAdmin() {
     const doctors = data.users.filter((user) => user.role === "doctor");
-    return `<div class="toolbar"><div><span class="eyebrow">Clinical team</span><h2>Doctors & specialties</h2></div><button class="button button-gold button-sm" data-action="add-doctor">＋&nbsp; Add doctor</button></div>
+    return `<div class="toolbar"><div><span class="eyebrow">Clinical team</span><h2>Doctors & specialties</h2></div><button class="button button-gold button-sm" data-action="add-doctor">＋&nbsp; Add doctor or secretary</button></div>
       <div class="panel"><div class="table-wrap"><table><thead><tr><th>Doctor</th><th>Specialty</th><th>Appointments</th><th>Access</th><th>Actions</th></tr></thead><tbody>${doctors.length ? doctors.map((doctor) => {
         const appointmentCount = data.appointments.filter((item) => item.doctorId === doctor.id).length;
         return `<tr data-searchable="${esc(`${fullName(doctor)} ${doctor.specialty || ""} ${doctor.email}`.toLowerCase())}"><td><strong>${esc(fullName(doctor))}</strong><br /><span class="muted">${esc(doctor.email)}</span></td><td>${esc(doctor.specialty || "Specialty not set")}</td><td>${appointmentCount}</td><td><span class="status ${doctor.active === false ? "cancelled" : "confirmed"}">${doctor.active === false ? "Inactive" : "Active"}</span></td><td><button type="button" class="text-link" data-action="edit-doctor" data-id="${esc(doctor.id)}">Edit profile</button></td></tr>`;
@@ -1001,7 +1021,9 @@
   }
 
   function renderServices() {
-    return `<div class="toolbar"><div><span class="eyebrow">Personalized care</span><h2>Our treatments</h2></div>${currentUser.role === "admin" ? "" : `<button class="button button-gold button-sm" data-action="book">Book a consultation&nbsp; →</button>`}</div>
+    const canAddTreatments = ["admin", "doctor"].includes(currentUser.role);
+    const canBook = !["admin", "doctor"].includes(currentUser.role);
+    return `<div class="toolbar"><div><span class="eyebrow">Personalized care</span><h2>Our treatments</h2></div><div class="toolbar-actions">${canAddTreatments ? `<button class="button button-gold button-sm" data-action="add-treatment">＋&nbsp; Add treatment</button>` : ""}${canBook ? `<button class="button button-gold button-sm" data-action="book">Book a consultation&nbsp; →</button>` : ""}</div></div>
       <div class="cards">${data.homepageTreatments.map((treatment, index) => `<article class="panel"><div class="panel-body"><span class="eyebrow">${esc(index === 0 ? "Facial surgery" : index === 1 ? "Nose & facial harmony" : "Aesthetic treatments")}</span><h3 class="serif" style="margin:10px 0;font-size:23px;font-weight:400">${esc(treatment.title)}</h3><p class="muted" style="font-size:11px;line-height:1.8;min-height:44px">${esc(treatment.description)}</p><ul class="admin-treatment-offers">${normalizeTreatmentOffers(treatment.offers).map((offer) => `<li>${esc(offer.name)}</li>`).join("")}</ul><div style="display:flex;justify-content:flex-end;align-items:center;margin-top:12px">${currentUser.role === "admin" ? `<button class="text-link" data-action="edit-treatment-category" data-index="${index}">Edit category</button>` : `<button class="text-link" data-action="treatment-details" data-index="${index}">View treatments →</button>`}</div></div></article>`).join("")}</div>`;
   }
 
@@ -1212,8 +1234,9 @@
     modal("Book a consultation", body);
   }
 
-  function showStaffModal() {
-    modal("Create a staff account", `<form class="form-stack" data-form="staff"><div class="form-row"><label class="field">First name<input required name="firstName" /></label><label class="field">Last name<input required name="lastName" /></label></div><label class="field">Email address<input type="email" name="email" required /></label><label class="field">Temporary password<input type="password" name="password" required minlength="8" /></label><label class="field">Account type<select name="role" required><option value="doctor">Doctor</option><option value="secretary">Secretary</option></select></label><label class="field">Specialty or position<input name="specialty" placeholder="e.g. Facial Plastic Surgeon or Patient Care Coordinator" /></label><label class="field">Professional journey<textarea name="journey" maxlength="1200" placeholder="Education, experience, approach, and professional history"></textarea></label><label class="field">Awards & recognition<textarea name="awards" maxlength="1200" placeholder="Awards, certifications, publications, or recognitions"></textarea></label><div class="modal-footer"><button class="button button-dark" type="submit">Create account</button></div></form>`);
+  function showStaffModal(defaultRole) {
+    const selectedRole = defaultRole === "secretary" ? "secretary" : "doctor";
+    modal("Create a staff account", `<form class="form-stack" data-form="staff"><div class="form-row"><label class="field">First name<input required name="firstName" /></label><label class="field">Last name<input required name="lastName" /></label></div><label class="field">Email address<input type="email" name="email" required /></label><label class="field">Temporary password<input type="password" name="password" required minlength="8" /></label><label class="field">Account type<select name="role" required><option value="doctor" ${selectedRole === "doctor" ? "selected" : ""}>Doctor</option><option value="secretary" ${selectedRole === "secretary" ? "selected" : ""}>Secretary</option></select></label><label class="field">Specialty or position<input name="specialty" placeholder="e.g. Facial Plastic Surgeon or Patient Care Coordinator" /></label><label class="field">Professional journey<textarea name="journey" maxlength="1200" placeholder="Education, experience, approach, and professional history"></textarea></label><label class="field">Awards & recognition<textarea name="awards" maxlength="1200" placeholder="Awards, certifications, publications, or recognitions"></textarea></label><div class="modal-footer"><button class="button button-dark" type="submit">Create account</button></div></form>`);
   }
 
   function showDoctorModal(id) {
@@ -1272,6 +1295,12 @@
     if (!treatment) return;
     const offersText = normalizeTreatmentOffers(treatment.offers).map((offer) => `${offer.name}${offer.description ? ` | ${offer.description}` : ""}`).join("\n");
     modal(`Edit ${treatment.title}`, `<form class="form-stack" data-form="treatment-category" data-index="${index}"><label class="field">Category name<input name="title" required maxlength="100" value="${esc(treatment.title)}" /></label><label class="field">Description<textarea name="description" required maxlength="260">${esc(treatment.description)}</textarea></label><label class="field">Procedures <span class="muted">(one per line: Procedure name | description)</span><textarea name="offers" required maxlength="1600">${esc(offersText)}</textarea></label><div class="modal-footer"><button class="button button-dark" type="submit">Save category</button></div></form>`);
+  }
+
+  function showAddTreatmentModal() {
+    if (!["admin", "doctor"].includes(currentUser.role)) return notify("Only administrators and doctors can add treatments.");
+    if (!data.homepageTreatments.length) return notify("Create a treatment category before adding a treatment.");
+    modal("Add a treatment", `<form class="form-stack" data-form="add-treatment"><label class="field">Treatment name<input name="name" required maxlength="100" /></label><label class="field">Category<select name="categoryIndex" required>${data.homepageTreatments.map((category, index) => `<option value="${index}">${esc(category.title)}</option>`).join("")}</select></label><label class="field">Description<textarea name="description" maxlength="260" placeholder="Briefly describe this treatment"></textarea></label><div class="modal-footer"><button class="button button-dark" type="submit">Add treatment</button></div></form>`);
   }
 
   function showReschedule(id) {
@@ -1577,6 +1606,28 @@
       render();
       return notify("Treatment added.");
     }
+    if (type === "add-treatment") {
+      if (!["admin", "doctor"].includes(currentUser.role)) return notify("Only administrators and doctors can add treatments.");
+      const categoryIndex = Number(values.categoryIndex);
+      const category = Number.isInteger(categoryIndex) ? data.homepageTreatments[categoryIndex] : null;
+      const name = String(values.name || "").trim();
+      const description = String(values.description || "").trim();
+      if (!category || !name) return notify("Enter a treatment name and choose a valid category.");
+      if (data.homepageTreatments.some((item) =>
+        normalizeTreatmentOffers(item.offers).some((offer) => offer.name.toLowerCase() === name.toLowerCase())
+      )) return notify("A treatment with that name already exists.");
+      const previousOffers = normalizeTreatmentOffers(category.offers);
+      category.offers = [...previousOffers, { name, description }];
+      try {
+        await saveData();
+      } catch (error) {
+        category.offers = previousOffers;
+        throw error;
+      }
+      form.closest(".modal-backdrop")?.remove();
+      render();
+      return notify("Treatment added.");
+    }
     if (type === "treatment-category") {
       const index = Number(form.dataset.index);
       if (!data.homepageTreatments[index]) return notify("Treatment category not found.");
@@ -1724,7 +1775,11 @@
     const item = data.appointments.find((appointment) => appointment.id === id);
     if (!item) return notify("Appointment not found.");
     if (currentUser.role === "patient" && (item.patientId !== currentUser.id || status !== "cancelled")) return notify("You do not have permission to change this appointment.");
-    if (currentUser.role === "doctor" && (item.doctorId !== currentUser.id || status !== "completed")) return notify("You do not have permission to change this appointment.");
+    if (currentUser.role === "doctor" && (item.doctorId !== currentUser.id
+      || !(item.status === "pending" && ["confirmed", "cancelled"].includes(status)
+        || item.status === "confirmed" && ["completed", "cancelled"].includes(status)))) {
+      return notify("You can only confirm, complete, or cancel appointments assigned to you.");
+    }
     if (["admin", "secretary"].includes(currentUser.role) && !["confirmed", "completed", "cancelled"].includes(status)) return notify("You do not have permission to make that change.");
     const previousStatus = item.status;
     if (serverAuthMode && navigator.onLine) {
@@ -1830,6 +1885,8 @@
       showBookModal({ serviceName: button.dataset.name });
     } else if (action === "treatment-details") {
       showTreatmentDetails(button.dataset.index);
+    } else if (action === "add-treatment") {
+      showAddTreatmentModal();
     } else if (action === "toggle-treatment-description") {
       const item = button.closest(".treatment-accordion-item");
       const willOpen = !item.classList.contains("open");
@@ -1850,7 +1907,7 @@
     } else if (action === "status") await setAppointmentStatus(button.dataset.id, button.dataset.status);
     else if (action === "reschedule") showReschedule(button.dataset.id);
     else if (action === "add-staff") showStaffModal();
-    else if (action === "add-doctor") showDoctorModal();
+    else if (action === "add-doctor") showStaffModal("doctor");
     else if (action === "edit-doctor") showDoctorModal(button.dataset.id);
     else if (action === "doctor-profile") showDoctorProfile(button.dataset.id);
     else if (action === "delete-doctor") {
