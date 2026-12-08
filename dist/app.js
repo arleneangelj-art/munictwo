@@ -7,6 +7,7 @@
   const OFFLINE_QUEUE_KEY = "mune-clinic-offline-queue-v1";
   const OFFLINE_CONTACT_KEY = "mune-clinic-offline-contacts-v1";
   const OFFLINE_MEDIA_DELETE_KEY = "mune-clinic-offline-media-deletes-v1";
+  const LEGACY_OFFLINE_BASELINE_MESSAGE = "This older offline backup has no complete merge baseline, so it cannot be safely synced automatically. Your changes remain saved on this device. Download and keep the backup, then contact your clinic administrator for manual recovery. Do not clear browser data or replace the online data.";
   const HOSTED_APP = !["localhost", "127.0.0.1", ""].includes(location.hostname);
   const MAX_IMAGE_SIZE = 3 * 1024 * 1024;
   const IMAGE_TYPES = {
@@ -20,6 +21,8 @@
   let serverAuthMode = HOSTED_APP;
   let offlineMode = false;
   let offlineConflict = false;
+  let offlineConflictMessage = "";
+  let offlineBannerDismissed = false;
   let canCreateInitialAdmin = false;
   const today = new Date();
   const dateInput = (offset) => {
@@ -157,13 +160,14 @@
       cacheOnlineState();
       if (readOfflineQueue()) return syncOfflineChanges().then(() => true);
       offlineConflict = false;
+      offlineConflictMessage = "";
       localStorage.removeItem(OFFLINE_QUEUE_KEY);
       return true;
     }).catch((error) => {
       if (isTemporaryNetworkError(error)) {
         saveOfflineQueue();
-        cacheOnlineState();
         offlineMode = true;
+        cacheOnlineState();
         notify("Internet unavailable. Changes are saved on this device and will sync when reconnected.");
         return true;
       }
@@ -239,7 +243,7 @@
   }
 
   function cacheOnlineState() {
-    if (!serverAuthMode) return;
+    if (!serverAuthMode || offlineMode) return;
     localStorage.setItem(OFFLINE_CACHE_KEY, JSON.stringify({
       data,
       version: databaseVersion,
@@ -394,7 +398,8 @@
               || window.MuneOfflineMerge.hasOtherOfflineChanges(queued.data, queued.baseProfile, queued.userId)
             )) {
               offlineConflict = true;
-              notify("This older offline backup has no complete merge baseline. Download it and contact support before resolving its non-profile changes.");
+              offlineConflictMessage = LEGACY_OFFLINE_BASELINE_MESSAGE;
+              notify(LEGACY_OFFLINE_BASELINE_MESSAGE);
               render();
               return;
             }
@@ -412,7 +417,8 @@
             if (latest.user.role === "admin") versionToSync = latest.version;
           } else {
             offlineConflict = true;
-            notify("This older offline backup has no complete merge baseline. Download it and contact support before syncing.");
+            offlineConflictMessage = LEGACY_OFFLINE_BASELINE_MESSAGE;
+            notify(LEGACY_OFFLINE_BASELINE_MESSAGE);
             render();
             return;
           }
@@ -436,6 +442,7 @@
       await syncOfflineMediaDeletes();
       offlineMode = false;
       offlineConflict = false;
+      offlineConflictMessage = "";
       cacheOnlineState();
       render();
       notify(mergedConflicts.length
@@ -757,8 +764,9 @@
 
   function notify(message) {
     const element = document.getElementById("toast");
-    if (!element) return;
-    element.textContent = message;
+    const messageElement = document.getElementById("toast-message");
+    if (!element || !messageElement) return;
+    messageElement.textContent = message;
     element.classList.add("show");
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => element.classList.remove("show"), 2800);
@@ -766,8 +774,8 @@
 
   function render() {
     currentUser = getSessionUser();
-    const banner = serverAuthMode && (offlineMode || offlineConflict)
-      ? `<div role="status" style="position:sticky;top:0;z-index:1000;padding:12px 18px;background:#fff2d6;color:#382d16;text-align:center;font-size:13px">${offlineConflict ? "Offline changes conflict with newer online data. Your changes remain saved on this device. " : "You are offline. Changes are saved on this device and will sync when reconnected. "}${offlineConflict ? `<button type="button" class="text-link" data-action="download-offline">Download offline backup</button>` : ""}</div>`
+    const banner = serverAuthMode && (offlineMode || offlineConflict) && !offlineBannerDismissed
+      ? `<div class="offline-status-banner" role="status"><div>${offlineConflict ? "Offline changes conflict with newer online data. Your changes remain saved on this device. " : "You are offline. Changes are saved on this device and will sync when reconnected. "}${offlineConflictMessage ? `<span class="offline-status-details">${esc(offlineConflictMessage)}</span>` : ""}${offlineConflict ? `<button type="button" class="text-link" data-action="download-offline">Download offline backup</button>` : ""}</div><button type="button" class="offline-status-close" data-action="dismiss-offline-banner" aria-label="Close offline notice">&times;</button></div>`
       : "";
     document.getElementById("app").innerHTML = `${banner}${currentUser ? renderPortal() : renderHome()}`;
     if (location.hash && !currentUser) {
@@ -1762,7 +1770,15 @@
 
   async function handleAction(button) {
     const action = button.dataset.action;
-    if (action === "download-offline") {
+    if (action === "dismiss-toast") {
+      clearTimeout(toastTimer);
+      document.getElementById("toast")?.classList.remove("show");
+      return;
+    } else if (action === "dismiss-offline-banner") {
+      offlineBannerDismissed = true;
+      render();
+      return;
+    } else if (action === "download-offline") {
       const queued = localStorage.getItem(OFFLINE_QUEUE_KEY);
       if (!queued) return notify("No offline backup is available.");
       const url = URL.createObjectURL(new Blob([queued], { type: "application/json" }));
