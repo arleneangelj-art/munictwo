@@ -31,7 +31,8 @@ async function main() {
   if (!localState.data) throw new Error("The local MySQL database has no clinic state to migrate.");
   const data = localState.data;
   const photos = Array.isArray(data.photos) ? data.photos : [];
-  const headers = { apikey: supabaseKey, Authorization: `Bearer ${supabaseKey}` };
+  const headers = { apikey: supabaseKey };
+  if (!supabaseKey.startsWith("sb_secret_")) headers.Authorization = `Bearer ${supabaseKey}`;
 
   const existing = await request(
     `${base.origin}/rest/v1/clinic_app_state?select=singleton_id&singleton_id=eq.1`,

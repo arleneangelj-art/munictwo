@@ -14,9 +14,10 @@ The local `server.js` continues to use `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASS
 ## Set up Supabase
 
 1. Create a Supabase project at [supabase.com](https://supabase.com). Supabase uses **PostgreSQL**, not MySQL; this project uses Supabase only for the online deployment.
-2. In the Supabase dashboard, open **SQL Editor → New query**. Open this project's [`supabase.sql`](./supabase.sql), copy all its contents into the SQL Editor, and click **Run**. This creates a private state table and database functions. It does not modify your local MySQL database.
-3. In Supabase, open **Storage → New bucket**. Name it `clinic-media` and leave **Public bucket** turned off. This bucket stores uploaded clinic images.
-4. From Supabase **Project Settings → API** (or **API Keys**), copy the Project URL and the private `service_role` key. Never put this key in `app.js`, a public file, or GitHub.
+2. In the Supabase dashboard, open **SQL Editor → New query**. Open this project's [`supabase.sql`](./supabase.sql), copy all its contents into the SQL Editor, and click **Run**. This creates the private state table, database functions, and private `clinic-media` image bucket. It does not modify your local MySQL database.
+3. From Supabase **Project Settings → API Keys**, copy the Project URL and a private server key: the `service_role` key or a newer `sb_secret_` key. Never use a publishable/anon key for the server, or put a private key in `app.js`, a public file, or GitHub.
+
+If `clinic-media` is missing from an existing deployment, the API will create the private bucket automatically when the next photo is uploaded. Redeploy the updated app for this recovery behavior.
 
 ## Optional: copy existing local records to a new Supabase project
 
@@ -36,7 +37,7 @@ If you skip the migration, the live Supabase database starts empty; the first ac
 2. In Vercel, choose **Add New → Project** and import the repository that contains this project. If you use the existing parent repository, set **Root Directory** to `Downloads/MUNÉ Clinic` in Vercel so it finds this app. Select the **Other** framework preset. Vercel runs `npm run build`, which copies the browser app and its static assets into `dist`; Vercel serves that directory as the website. The included [`vercel.json`](./vercel.json) routes `/api/*` requests to the serverless function. This keeps browser-side `app.js` out of Node.js server entrypoint detection. Do not configure `server.js` as the Vercel start command.
 3. In Vercel **Project → Settings → Environment Variables**, add these for Production:
    - `SUPABASE_URL` — the Supabase Project URL
-   - `SUPABASE_SERVICE_ROLE_KEY` — the private Supabase service-role key
+   - `SUPABASE_SERVICE_ROLE_KEY` — the private Supabase `service_role` or `sb_secret_` key (not a publishable/anon key)
    - `SESSION_SECRET` — a random secret of at least 32 bytes
    - `INITIAL_ADMIN_EMAIL` — the exact email address allowed to create the very first administrator, if the cloud database is empty
 4. Generate a session secret in a terminal with `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"`. Paste it directly into Vercel. Do not send it in chat or commit it. The initial administrator must register using the email in `INITIAL_ADMIN_EMAIL`; after creating that account, remove this environment variable and redeploy.

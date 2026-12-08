@@ -5,6 +5,20 @@ CREATE TABLE IF NOT EXISTS public.clinic_app_state (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 
+INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+VALUES (
+  'clinic-media',
+  'clinic-media',
+  false,
+  3145728,
+  ARRAY['image/jpeg', 'image/png', 'image/webp']
+)
+ON CONFLICT (id) DO UPDATE
+SET name = EXCLUDED.name,
+    public = false,
+    file_size_limit = EXCLUDED.file_size_limit,
+    allowed_mime_types = EXCLUDED.allowed_mime_types;
+
 ALTER TABLE public.clinic_app_state ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.clinic_app_state FROM anon, authenticated;
 GRANT ALL ON public.clinic_app_state TO service_role;
