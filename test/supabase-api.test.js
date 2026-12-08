@@ -23,11 +23,20 @@ test("patient consultation requests retry concurrent state updates without losin
     active: true,
     passwordHash
   };
+  const doctor = {
+    id: "doctor-1",
+    firstName: "Alex",
+    lastName: "Doctor",
+    email: "doctor@example.com",
+    role: "doctor",
+    active: true,
+    passwordHash
+  };
   const data = {
     users: [
       { id: "admin-1", firstName: "Clinic", lastName: "Admin", email: "admin@example.com", role: "admin", active: true, passwordHash },
       user,
-      { id: "doctor-1", firstName: "Alex", lastName: "Doctor", email: "doctor@example.com", role: "doctor", active: true, passwordHash }
+      doctor
     ],
     services: [{ id: "svc-1", name: "Consultation", category: "Consultation", duration: 30, description: "" }],
     homepageTreatments: [],
@@ -124,6 +133,54 @@ test("patient consultation requests retry concurrent state updates without losin
     assert.equal(profileUpdate.status, 200);
     assert.equal(storedData.users.find((item) => item.id === user.id).firstName, "Patricia");
     assert.equal(storedData.appointments.find((item) => item.id === "appt-existing").status, "confirmed");
+    const patientPhotoData = structuredClone(storedData);
+    patientPhotoData.photos.push({
+      id: "patient-profile-photo",
+      slot: `profile-${user.id}`,
+      fileName: "patient.jpg",
+      mimeType: "image/jpeg",
+      size: 128,
+      updatedAt: new Date().toISOString()
+    });
+    const patientPhotoSave = await handleSupabaseApi({
+      ...request,
+      method: "PUT",
+      route: "state",
+      body: Buffer.from(JSON.stringify({ data: patientPhotoData, version: revision }))
+    });
+    assert.equal(patientPhotoSave.status, 200);
+    assert.ok(storedData.photos.some((photo) => photo.id === "patient-profile-photo"));
+
+    const doctorTokenPayload = Buffer.from(JSON.stringify({
+      sub: doctor.id,
+      exp: Math.floor(Date.now() / 1000) + 3600,
+      pwdv: createHash("sha256").update(passwordHash).digest("hex")
+    })).toString("base64url");
+    const doctorUnsignedToken = `${encodedHeader}.${doctorTokenPayload}`;
+    const doctorSignature = createHmac("sha256", secret).update(doctorUnsignedToken).digest("base64url");
+    const doctorCookie = `mune_session=${doctorUnsignedToken}.${doctorSignature}`;
+    const doctorProfileData = structuredClone(storedData);
+    doctorProfileData.users.find((item) => item.id === doctor.id).firstName = "Alexandra";
+    doctorProfileData.photos.push({
+      id: "doctor-profile-photo",
+      slot: `profile-${doctor.id}`,
+      fileName: "doctor.webp",
+      mimeType: "image/webp",
+      size: 256,
+      updatedAt: new Date().toISOString()
+    });
+    const doctorPhotoSave = await handleSupabaseApi({
+      method: "PUT",
+      route: "state",
+      headers: { cookie: doctorCookie, host: "clinic.test", origin: "https://clinic.test" },
+      body: Buffer.from(JSON.stringify({ data: doctorProfileData, version: revision }))
+    });
+    assert.equal(doctorPhotoSave.status, 200);
+    assert.equal(storedData.users.find((item) => item.id === doctor.id).firstName, "Alexandra");
+    assert.ok(storedData.photos.some((photo) => photo.id === "doctor-profile-photo"));
+    assert.ok(storedData.photos.some((photo) => photo.id === "patient-profile-photo"));
+    const doctorResponseData = JSON.parse(doctorPhotoSave.body.toString("utf8")).data;
+    assert.deepEqual(doctorResponseData.photos.map((photo) => photo.id), ["doctor-profile-photo"]);
   } finally {
     global.fetch = savedFetch;
     for (const [name, value] of Object.entries(env)) {
