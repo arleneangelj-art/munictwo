@@ -17,18 +17,60 @@
     return PHOTO_FIELDS.every((field) => left[field] === right[field]);
   }
 
-  function capturePatientProfile(data, userId) {
+  function profileIndependentState(data, userId) {
+    const snapshot = JSON.parse(JSON.stringify(data));
+    snapshot.users = snapshot.users.map((user) => {
+      if (user.id !== userId) return user;
+      const copy = { ...user };
+      for (const field of PROFILE_FIELDS) delete copy[field];
+      return copy;
+    });
+    snapshot.photos = snapshot.photos.filter((photo) => photo.slot !== `profile-${userId}`);
+    return snapshot;
+  }
+
+  function fingerprint(value) {
+    const text = JSON.stringify(value);
+    let first = 2166136261;
+    let second = 2246822519;
+    for (let index = 0; index < text.length; index += 1) {
+      const character = text.charCodeAt(index);
+      first = Math.imul(first ^ character, 16777619);
+      second = Math.imul(second ^ character, 3266489917);
+    }
+    return `${text.length}:${(first >>> 0).toString(16)}:${(second >>> 0).toString(16)}`;
+  }
+
+  function captureProfileBaseline(data, userId) {
     const user = Array.isArray(data && data.users) && data.users.find((item) => item.id === userId);
     if (!user || !Array.isArray(data.photos)) return null;
     const profile = { id: user.id };
     for (const field of PROFILE_FIELDS) profile[field] = user[field];
     return {
       user: profile,
-      photos: data.photos.filter((photo) => photo.slot === `profile-${userId}`).map((photo) => ({ ...photo }))
+      photos: data.photos.filter((photo) => photo.slot === `profile-${userId}`).map((photo) => ({ ...photo })),
+      otherStateFingerprint: fingerprint(profileIndependentState(data, userId))
     };
   }
 
-  function mergePatientProfile(latestData, queuedData, baseProfile, userId) {
+  function hasOfflineProfileChanges(queuedData, baseProfile, userId) {
+    const queuedUser = Array.isArray(queuedData && queuedData.users)
+      && queuedData.users.find((item) => item.id === userId);
+    if (!queuedUser || !baseProfile || !baseProfile.user || !Array.isArray(baseProfile.photos)) return false;
+    if (PROFILE_FIELDS.some((field) => queuedUser[field] !== baseProfile.user[field])) return true;
+    const basePhotos = new Map(baseProfile.photos.map((photo) => [photo.id, photo]));
+    const queuedPhotos = new Map((queuedData.photos || [])
+      .filter((photo) => photo.slot === `profile-${userId}`).map((photo) => [photo.id, photo]));
+    const ids = new Set([...basePhotos.keys(), ...queuedPhotos.keys()]);
+    return [...ids].some((id) => !samePhoto(basePhotos.get(id) || null, queuedPhotos.get(id) || null));
+  }
+
+  function hasOtherOfflineChanges(queuedData, baseProfile, userId) {
+    if (!baseProfile || !baseProfile.otherStateFingerprint) return true;
+    return fingerprint(profileIndependentState(queuedData, userId)) !== baseProfile.otherStateFingerprint;
+  }
+
+  function mergeProfileChanges(latestData, queuedData, baseProfile, userId) {
     const offlineUser = Array.isArray(queuedData.users) && queuedData.users.find((item) => item.id === userId);
     const latestUser = Array.isArray(latestData.users) && latestData.users.find((item) => item.id === userId);
     if (!offlineUser || !latestUser || !baseProfile || !baseProfile.user || !Array.isArray(baseProfile.photos)) {
@@ -42,7 +84,10 @@
       const baseValue = baseProfile.user[field];
       const offlineValue = offlineUser[field];
       const onlineValue = latestUser[field];
-      if (sameValue(offlineValue, baseValue)) continue;
+      if (sameValue(offlineValue, baseValue)) {
+        mergedUser[field] = onlineValue;
+        continue;
+      }
       if (sameValue(onlineValue, baseValue) || sameValue(onlineValue, offlineValue)) {
         mergedUser[field] = offlineValue;
       } else {
@@ -84,5 +129,25 @@
     return { data: mergedData, mediaIdsToUpload: [...uploadIds], conflicts };
   }
 
-  return { capturePatientProfile, mergePatientProfile };
+  function applyProfileChanges(latestData, profileData, userId) {
+    const mergedData = JSON.parse(JSON.stringify(latestData));
+    const latestUser = mergedData.users.find((item) => item.id === userId);
+    const profileUser = profileData.users.find((item) => item.id === userId);
+    if (!latestUser || !profileUser) throw new Error("Cannot safely apply the offline profile changes.");
+    for (const field of PROFILE_FIELDS) latestUser[field] = profileUser[field];
+    const slot = `profile-${userId}`;
+    mergedData.photos = [
+      ...mergedData.photos.filter((photo) => photo.slot !== slot),
+      ...profileData.photos.filter((photo) => photo.slot === slot)
+    ];
+    return mergedData;
+  }
+
+  return {
+    applyProfileChanges,
+    captureProfileBaseline,
+    hasOfflineProfileChanges,
+    hasOtherOfflineChanges,
+    mergeProfileChanges
+  };
 });

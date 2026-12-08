@@ -49,7 +49,7 @@ Never add the private Supabase key or session secret to frontend code. The onlin
 ## Offline behavior and limits
 
 - When the Vercel API cannot be reached, an already signed-in user can keep working with the data cached in **that browser on that device**. Pending changes and new photos are saved in that browser and retried after connectivity returns. A visitor cannot create an account or sign in while offline.
-- When a patient profile is synced after an online update, the app merges non-conflicting profile fields and photos. If the same field or photo changed both online and offline, the online value is kept and the offline backup remains available for review. Other account roles keep the full conflict-protection flow and require review before stale changes can sync.
+- When a patient or administrator profile is synced after an online update, the app merges non-conflicting profile fields and photos. If the same field or photo changed both online and offline, the online value is kept and the offline backup remains available for review. Other administrator changes keep the full conflict-protection flow and require review before stale changes can sync.
 - Offline website access requires the page to have already loaded in the browser. This is not a full offline/PWA install.
 - Browser fallback data is not encrypted and is not shared across devices. Use only a trusted, access-controlled device. Do not rely on browser storage as a backup or use it for real patient data without an appropriate privacy/security review.
 - Local MySQL and Supabase do not live-sync. The migration command copies the local snapshot only once; subsequent local and online edits remain separate.

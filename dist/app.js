@@ -258,7 +258,7 @@
     const previous = readOfflineQueue();
     const userId = previous?.userId || currentUser?.id || null;
     const baseProfile = previous?.baseProfile || (userId
-      ? window.MuneOfflineMerge.capturePatientProfile(readStoredData(), userId)
+      ? window.MuneOfflineMerge.captureProfileBaseline(readStoredData(), userId)
       : null);
     const queued = {
       data,
@@ -275,8 +275,9 @@
     if (!queued || queued.baseProfile || !queued.userId) return;
     const cache = readOfflineCache();
     if (!cache || Number(cache.version) !== Number(queued.version)) return;
-    const baseProfile = window.MuneOfflineMerge.capturePatientProfile(readStoredData(), queued.userId);
-    if (!baseProfile) return;
+    const storedData = readStoredData();
+    const baseProfile = window.MuneOfflineMerge.captureProfileBaseline(storedData, queued.userId);
+    if (!baseProfile || !window.MuneOfflineMerge.hasOfflineProfileChanges(queued.data, baseProfile, queued.userId)) return;
     queued.baseProfile = baseProfile;
     localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(queued));
   }
@@ -320,17 +321,30 @@
       }
       let dataToSync = queued.data;
       let mediaIdsToSync;
+      let versionToSync = queued.version;
       let profileConflicts = [];
-      if (latest.version !== queued.version && latest.user.role === "patient" && queued.baseProfile) {
-        const merged = window.MuneOfflineMerge.mergePatientProfile(
+      if (latest.version !== queued.version && ["admin", "patient"].includes(latest.user.role) && queued.baseProfile) {
+        if (latest.user.role === "admin" && (
+          !window.MuneOfflineMerge.hasOfflineProfileChanges(queued.data, queued.baseProfile, queued.userId)
+          || window.MuneOfflineMerge.hasOtherOfflineChanges(queued.data, queued.baseProfile, queued.userId)
+        )) {
+          offlineConflict = true;
+          notify("Other administrator changes are still saved in the offline backup and need review before syncing.");
+          render();
+          return;
+        }
+        const merged = window.MuneOfflineMerge.mergeProfileChanges(
           latest.data,
           queued.data,
           queued.baseProfile,
           queued.userId
         );
-        dataToSync = merged.data;
+        dataToSync = latest.user.role === "admin"
+          ? window.MuneOfflineMerge.applyProfileChanges(latest.data, merged.data, queued.userId)
+          : merged.data;
         mediaIdsToSync = new Set(merged.mediaIdsToUpload);
         profileConflicts = merged.conflicts;
+        if (latest.user.role === "admin") versionToSync = latest.version;
       } else if (latest.version !== queued.version) {
         offlineConflict = true;
         notify("Offline changes are still saved on this device. Newer online changes exist; download the offline backup before resolving the conflict.");
@@ -341,7 +355,7 @@
       const result = await apiRequest("/api/state", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...queued, data: dataToSync })
+        body: JSON.stringify({ ...queued, data: dataToSync, version: versionToSync })
       });
       applyServerState(result);
       if (profileConflicts.length) {
