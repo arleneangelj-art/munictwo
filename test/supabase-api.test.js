@@ -1,0 +1,134 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const { createHash, createHmac } = require("node:crypto");
+const { test } = require("node:test");
+const { handleSupabaseApi } = require("../lib/supabase-api");
+
+test("patient consultation requests retry concurrent state updates without losing them", async () => {
+  const savedFetch = global.fetch;
+  const env = {
+    SUPABASE_URL: process.env.SUPABASE_URL,
+    SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY,
+    SESSION_SECRET: process.env.SESSION_SECRET
+  };
+  const secret = "test-session-secret-with-at-least-thirty-two-bytes";
+  const passwordHash = "stored-test-password-hash";
+  const user = {
+    id: "patient-1",
+    firstName: "Pat",
+    lastName: "Patient",
+    email: "pat@example.com",
+    role: "patient",
+    active: true,
+    passwordHash
+  };
+  const data = {
+    users: [
+      { id: "admin-1", firstName: "Clinic", lastName: "Admin", email: "admin@example.com", role: "admin", active: true, passwordHash },
+      user,
+      { id: "doctor-1", firstName: "Alex", lastName: "Doctor", email: "doctor@example.com", role: "doctor", active: true, passwordHash }
+    ],
+    services: [{ id: "svc-1", name: "Consultation", category: "Consultation", duration: 30, description: "" }],
+    homepageTreatments: [],
+    appointments: [{
+      id: "appt-existing",
+      patientId: user.id,
+      doctorId: "doctor-1",
+      serviceId: "svc-1",
+      date: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
+      time: "09:00",
+      notes: "",
+      status: "pending",
+      createdAt: new Date().toISOString()
+    }],
+    photos: [],
+    contactInquiries: [],
+    availability: {},
+    clinicSchedule: { open: true, hours: "" },
+    clinicInfo: {}
+  };
+  let storedData = data;
+  let revision = 4;
+  let simulateConcurrentUpdate = true;
+  process.env.SUPABASE_URL = "https://supabase.test";
+  process.env.SUPABASE_SERVICE_ROLE_KEY = "service-role-test-key";
+  process.env.SESSION_SECRET = secret;
+
+  const encodedHeader = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
+  const encodedPayload = Buffer.from(JSON.stringify({
+    sub: user.id,
+    exp: Math.floor(Date.now() / 1000) + 3600,
+    pwdv: createHash("sha256").update(passwordHash).digest("hex")
+  })).toString("base64url");
+  const unsignedToken = `${encodedHeader}.${encodedPayload}`;
+  const signature = createHmac("sha256", secret).update(unsignedToken).digest("base64url");
+  const cookie = `mune_session=${unsignedToken}.${signature}`;
+  const appointment = {
+    id: "appt-request-1",
+    serviceId: "svc-1",
+    doctorId: "doctor-1",
+    date: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
+    time: "10:00",
+    notes: "First consultation"
+  };
+
+  global.fetch = async (input, options) => {
+    const url = new URL(input);
+    if (url.pathname === "/rest/v1/clinic_app_state" && options.method === "GET") {
+      return new Response(JSON.stringify([{ payload: storedData, revision }]), { status: 200 });
+    }
+    if (url.pathname === "/rest/v1/rpc/mune_save_state" && options.method === "POST") {
+      const request = JSON.parse(options.body);
+      if (simulateConcurrentUpdate) {
+        simulateConcurrentUpdate = false;
+        storedData = structuredClone(storedData);
+        storedData.appointments[0].status = "confirmed";
+        revision += 1;
+        return new Response(JSON.stringify({ message: "Clinic data changed in another session.", code: "40001" }), { status: 409 });
+      }
+      assert.equal(request.p_expected_revision, revision);
+      storedData = request.p_payload;
+      revision += 1;
+      return new Response(JSON.stringify(revision), { status: 200 });
+    }
+    throw new Error(`Unexpected Supabase request: ${options.method} ${url.pathname}`);
+  };
+
+  try {
+    const request = {
+      method: "POST",
+      route: "appointments",
+      headers: { cookie, host: "clinic.test", origin: "https://clinic.test" },
+      body: Buffer.from(JSON.stringify(appointment))
+    };
+    const result = await handleSupabaseApi(request);
+    assert.equal(result.status, 201);
+    assert.equal(revision, 6);
+    assert.equal(storedData.appointments.find((item) => item.id === "appt-existing").status, "confirmed");
+    assert.equal(storedData.appointments.filter((item) => item.id === appointment.id).length, 1);
+    assert.equal(JSON.parse(result.body.toString("utf8")).data.appointments.length, 2);
+
+    const repeated = await handleSupabaseApi(request);
+    assert.equal(repeated.status, 201);
+    assert.equal(storedData.appointments.filter((item) => item.id === appointment.id).length, 1);
+
+    const staleProfileData = structuredClone(data);
+    staleProfileData.users.find((item) => item.id === user.id).firstName = "Patricia";
+    const profileUpdate = await handleSupabaseApi({
+      ...request,
+      method: "PUT",
+      route: "state",
+      body: Buffer.from(JSON.stringify({ data: staleProfileData, version: 4 }))
+    });
+    assert.equal(profileUpdate.status, 200);
+    assert.equal(storedData.users.find((item) => item.id === user.id).firstName, "Patricia");
+    assert.equal(storedData.appointments.find((item) => item.id === "appt-existing").status, "confirmed");
+  } finally {
+    global.fetch = savedFetch;
+    for (const [name, value] of Object.entries(env)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+});

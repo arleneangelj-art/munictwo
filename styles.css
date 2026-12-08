@@ -42,8 +42,8 @@ img { display: block; max-width: 100%; }
 .button-sm { padding: 9px 13px; font-size: 12px; }
 .icon-button { width: 38px; height: 38px; display: inline-grid; place-items: center; border: 1px solid var(--line); border-radius: 50%; background: transparent; color: var(--ink); }
 .icon-button:hover { border-color: var(--gold); color: var(--gold); }
-.site-header { position: fixed; z-index: 5; top: 0; left: 0; width: 100%; height: 82px; display: flex; align-items: center; justify-content: space-between; padding: 0 7.3%; border-bottom: 1px solid rgba(255,255,255,.25); background: rgba(41,42,39,.18); backdrop-filter: blur(10px); color: var(--white); transform: translateY(0); transition: transform .35s ease, background .35s ease, opacity .25s ease; }
-.site-header.header-scrolling { transform: translateY(-100%); opacity: 0; pointer-events: none; }
+.site-header { position: fixed; z-index: 5; top: 0; left: 0; width: 100%; height: 82px; display: flex; align-items: center; justify-content: space-between; padding: 0 7.3%; border-bottom: 1px solid rgba(255,255,255,.25); background: rgba(41,42,39,.18); backdrop-filter: blur(10px); color: var(--white); transition: background .35s ease, border-color .35s ease; }
+.site-header.header-scrolled { border-bottom-color: rgba(255,255,255,.1); background: rgba(41,42,39,.94); }
 .brand { display: flex; flex-direction: column; line-height: 1; }
 .brand-name { font-family: var(--serif); font-size: 28px; letter-spacing: .2em; }
 .brand-sub { margin-top: 6px; font-size: 9px; letter-spacing: .18em; }

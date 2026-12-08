@@ -1290,26 +1290,57 @@
     if (type === "booking") {
       const treatment = websiteBookingTreatments().find((service) => service.id === values.serviceId);
       if (!treatment) return notify("Please choose a treatment listed on the website.");
+      if (serverAuthMode && !["admin", "secretary", "patient"].includes(currentUser.role)) {
+        return notify("Only patients or clinic staff can request appointments.");
+      }
       const patientId = ["admin", "secretary"].includes(currentUser.role) ? values.patientId : currentUser.id;
       if (!patientId || (["admin", "secretary"].includes(currentUser.role) && !data.users.some((user) => user.id === patientId && user.role === "patient"))) {
         return notify("Select a registered patient before booking.");
       }
       if (!values.date || values.date < dateInput(0)) return notify("Choose a date that has not passed.");
-      if (!data.services.some((service) => service.id === treatment.id)) {
-        data.services.push({
-          id: treatment.id,
-          name: treatment.name,
-          category: treatment.category,
-          duration: treatment.duration,
-          description: treatment.description
-        });
-      }
-      data.appointments.push({
-        id: uniqueId("appt"), patientId, doctorId: values.doctorId || "", serviceId: values.serviceId,
+      const appointment = {
+        id: form.dataset.appointmentId || uniqueId("appt"), patientId, doctorId: values.doctorId || "", serviceId: values.serviceId,
         date: values.date, time: values.time, notes: values.notes.trim(), status: "pending",
         createdAt: new Date().toISOString()
-      });
-      await saveData();
+      };
+      form.dataset.appointmentId = appointment.id;
+      if (serverAuthMode && !offlineMode && navigator.onLine) {
+        try {
+          const result = await apiRequest("/api/appointments", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(appointment)
+          });
+          applyServerState(result);
+          offlineMode = false;
+          cacheOnlineState();
+        } catch (error) {
+          if (!isTemporaryNetworkError(error) || offlineConflict) throw error;
+          if (!data.services.some((service) => service.id === treatment.id)) {
+            data.services.push({
+              id: treatment.id,
+              name: treatment.name,
+              category: treatment.category,
+              duration: treatment.duration,
+              description: treatment.description
+            });
+          }
+          data.appointments.push(appointment);
+          await saveData();
+        }
+      } else {
+        if (!data.services.some((service) => service.id === treatment.id)) {
+          data.services.push({
+            id: treatment.id,
+            name: treatment.name,
+            category: treatment.category,
+            duration: treatment.duration,
+            description: treatment.description
+          });
+        }
+        data.appointments.push(appointment);
+        await saveData();
+      }
       form.closest(".modal-backdrop")?.remove();
       render();
       return notify("Appointment request sent to the clinic.");
@@ -1760,30 +1791,14 @@
     form.dataset.previewUrl = url;
     preview.innerHTML = `<img src="${esc(url)}" alt="Preview of ${esc(file.name)}" /><span class="image-preview-name">${esc(file.name)} · ${(file.size / 1024 / 1024).toFixed(1)} MB</span>`;
   });
-  let previousScrollPosition = window.scrollY;
-  let scrollDirection = "down";
-  window.addEventListener("scroll", () => {
+  function updateHeaderOnScroll() {
     const header = document.querySelector(".site-header");
     if (!header) return;
-    const currentScrollPosition = window.scrollY;
-    const scrollingUp = currentScrollPosition < previousScrollPosition;
-    scrollDirection = scrollingUp ? "up" : "down";
-    previousScrollPosition = currentScrollPosition;
-    if (scrollingUp) {
-      header.classList.remove("header-scrolling");
-      return;
-    }
-  }, { passive: true });
-  window.addEventListener("scrollend", () => {
-    const header = document.querySelector(".site-header");
-    if (!header) return;
-    if (scrollDirection === "down" && window.scrollY > 80) {
-      header.classList.add("header-scrolling");
-    } else {
-      header.classList.remove("header-scrolling");
-    }
-  });
+    header.classList.toggle("header-scrolled", window.scrollY > 80);
+  }
+  window.addEventListener("scroll", updateHeaderOnScroll, { passive: true });
   render();
+  updateHeaderOnScroll();
   initializeDatabase().catch((error) => {
     console.error("Unable to connect to the clinic database.", error);
     notify(`Clinic database unavailable: ${error.message}`);
