@@ -157,6 +157,11 @@ label.field { display: grid; gap: 7px; color: #66675f; font-size: 11px; font-wei
 .field input, .field select, .field textarea, .input { width: 100%; min-height: 43px; border: 1px solid var(--line); border-radius: 2px; outline: 0; background: var(--white); padding: 11px 12px; color: var(--ink); font-size: 13px; transition: border-color .2s, box-shadow .2s; }
 .field textarea { min-height: 105px; resize: vertical; }
 .field input:focus, .field select:focus, .field textarea:focus, .input:focus { border-color: var(--gold); box-shadow: 0 0 0 3px rgba(165,137,89,.1); }
+.leave-date-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 10px; }
+.leave-date-entry .button { min-height: 43px; white-space: nowrap; }
+.leave-date-list { display: grid; gap: 7px; max-height: 190px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.leave-date-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 11px; border: 1px solid var(--line); background: #faf9f6; color: var(--ink); font-size: 12px; }
+.leave-date-empty { padding: 9px 0; color: var(--muted); font-size: 12px; }
 .site-footer { padding: 39px 7.5%; background: #292a27; color: white; }
 .footer-inner { max-width: 1210px; margin: auto; display: flex; align-items: center; justify-content: space-between; gap: 20px; }
 .footer-inner p { margin: 0; color: rgba(255,255,255,.56); font-size: 11px; }

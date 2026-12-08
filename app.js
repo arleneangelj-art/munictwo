@@ -30,6 +30,11 @@
     date.setDate(date.getDate() + offset);
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
   };
+  const isValidDateOnly = (value) => {
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const date = new Date(`${value}T00:00:00.000Z`);
+    return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+  };
   const initialData = () => ({
     users: [],
     appointments: [],
@@ -880,8 +885,31 @@
   }
   function availabilityText(id) {
     const schedule = data.availability[id];
-    if (!schedule) return "Not set";
-    return typeof schedule === "string" ? schedule : schedule.schedule || schedule.status || "Not set";
+    if (!schedule) return "No leave dates scheduled; available every day.";
+    if (typeof schedule === "object" && Array.isArray(schedule.leaveDates)) {
+      const dates = doctorLeaveDates(id).map((date) =>
+        new Date(`${date}T00:00:00`).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })
+      );
+      const notes = String(schedule.schedule || "").trim();
+      if (!dates.length) return notes || "No leave dates scheduled; available every day.";
+      return `${notes ? `${notes} · ` : ""}Leave: ${dates.join(", ")}`;
+    }
+    return typeof schedule === "string" ? schedule : schedule.schedule || schedule.status || "Available";
+  }
+  function doctorLeaveDates(id) {
+    const schedule = data.availability[id];
+    if (!schedule || typeof schedule !== "object" || !Array.isArray(schedule.leaveDates)) return [];
+    return [...new Set(schedule.leaveDates.filter(isValidDateOnly))].sort();
+  }
+  function doctorOnLeave(id, date = dateInput(0)) {
+    const schedule = data.availability[id];
+    if (schedule && typeof schedule === "object" && Array.isArray(schedule.leaveDates)) {
+      return doctorLeaveDates(id).includes(date);
+    }
+    return Boolean(schedule && (
+      typeof schedule === "object" && schedule.status === "On leave"
+      || typeof schedule === "string" && /^on leave\b/i.test(schedule)
+    ));
   }
   function renderSection(section) {
     if (section === "overview") return renderOverview();
@@ -1040,15 +1068,11 @@
     return `<div class="toolbar"><div><span class="eyebrow">${isDoctor ? "Your practice" : "Clinic operations"}</span><h2>Clinic schedule</h2></div>${toolbarAction}</div>
       <div class="stat-grid" style="grid-template-columns:repeat(2,minmax(0,1fr))">
         <article class="stat-card"><span class="stat-label">Clinic status</span><strong style="font-size:32px">${clinicStatus}</strong><small>${esc(data.clinicSchedule.hours)}</small></article>
-        <article class="stat-card"><span class="stat-label">Doctors available today</span><strong style="font-size:32px">${doctors.filter((doctor) => {
-          const schedule = data.availability[doctor.id];
-          return !schedule || schedule.status !== "On leave";
-        }).length}</strong><small>${doctors.length} doctors in the care team</small></article>
+        <article class="stat-card"><span class="stat-label">Doctors available today</span><strong style="font-size:32px">${doctors.filter((doctor) => !doctorOnLeave(doctor.id)).length}</strong><small>${doctors.length} doctors in the care team</small></article>
       </div>
-      ${isDoctor ? `<div class="panel" style="margin-bottom:16px"><div class="panel-header"><h3>Your schedule</h3></div><div class="panel-body"><p class="muted" style="font-size:13px">Status: <strong style="color:var(--ink)">${esc(typeof data.availability[currentUser.id] === "object" ? data.availability[currentUser.id]?.status || "Available" : "Available")}</strong></p><p class="muted" style="font-size:13px;line-height:1.8">${esc(availabilityText(currentUser.id))}</p></div></div>` : ""}
+      ${isDoctor ? `<div class="panel" style="margin-bottom:16px"><div class="panel-header"><h3>Your schedule</h3></div><div class="panel-body"><p class="muted" style="font-size:13px">Status today: <strong style="color:var(--ink)">${doctorOnLeave(currentUser.id) ? "On leave" : "Available"}</strong></p><p class="muted" style="font-size:13px;line-height:1.8">${esc(availabilityText(currentUser.id))}</p></div></div>` : ""}
       ${!isDoctor ? `<div class="panel"><div class="panel-header"><h3>Doctor schedules</h3><span class="status ${clinicStatusClass}">${clinicStatus}</span></div><div class="table-wrap"><table><thead><tr><th>Doctor</th><th>Status</th><th>Availability / leave</th></tr></thead><tbody>${doctors.length ? doctors.map((doctor) => {
-        const schedule = data.availability[doctor.id];
-        const status = typeof schedule === "object" ? schedule.status || "Available" : "Available";
+        const status = doctorOnLeave(doctor.id) ? "On leave" : "Available";
         return `<tr><td><strong>${esc(fullName(doctor))}</strong><br /><span class="muted">${esc(doctor.specialty || "Specialty not set")}</span></td><td><span class="status ${status === "On leave" ? "cancelled" : "confirmed"}">${esc(status)}</span></td><td>${esc(availabilityText(doctor.id))}</td></tr>`;
       }).join("") : `<tr><td colspan="3"><div class="empty-state">No doctors added yet.</div></td></tr>`}</tbody></table></div></div>` : ""}`;
   }
@@ -1301,6 +1325,36 @@
     if (!["admin", "doctor"].includes(currentUser.role)) return notify("Only administrators and doctors can add treatments.");
     if (!data.homepageTreatments.length) return notify("Create a treatment category before adding a treatment.");
     modal("Add a treatment", `<form class="form-stack" data-form="add-treatment"><label class="field">Treatment name<input name="name" required maxlength="100" /></label><label class="field">Category<select name="categoryIndex" required>${data.homepageTreatments.map((category, index) => `<option value="${index}">${esc(category.title)}</option>`).join("")}</select></label><label class="field">Description<textarea name="description" maxlength="260" placeholder="Briefly describe this treatment"></textarea></label><div class="modal-footer"><button class="button button-dark" type="submit">Add treatment</button></div></form>`);
+  }
+
+  function leaveDateListMarkup(dates) {
+    if (!dates.length) return `<li class="leave-date-empty">No leave dates selected. You will be available every day.</li>`;
+    return dates.map((date) => `<li class="leave-date-item"><span>${new Date(`${date}T00:00:00`).toLocaleDateString([], { month: "long", day: "numeric", year: "numeric" })}</span><button type="button" class="text-link" data-action="remove-leave-date" data-date="${esc(date)}">Remove</button></li>`).join("");
+  }
+
+  function selectedLeaveDates(form) {
+    const field = form.querySelector('input[name="leaveDates"]');
+    if (!field) throw new Error("The leave date list is missing.");
+    const dates = JSON.parse(field.value || "[]");
+    if (!Array.isArray(dates) || dates.some((date) => !isValidDateOnly(date))) {
+      throw new Error("The leave dates are invalid. Please remove them and try again.");
+    }
+    return [...new Set(dates)].sort();
+  }
+
+  function updateLeaveDateList(form, dates) {
+    const field = form.querySelector('input[name="leaveDates"]');
+    const list = form.querySelector("[data-leave-date-list]");
+    if (!field || !list) throw new Error("The leave date list could not be updated.");
+    field.value = JSON.stringify(dates);
+    list.innerHTML = leaveDateListMarkup(dates);
+  }
+
+  function showAvailabilityModal() {
+    const schedule = data.availability[currentUser.id];
+    const scheduleText = typeof schedule === "string" ? schedule : String(schedule && schedule.schedule || "");
+    const dates = doctorLeaveDates(currentUser.id);
+    modal("Set leave dates", `<form class="form-stack" data-form="availability"><p class="user-notice">Add each date you will be away. With no leave dates, you are available every day.</p><div class="leave-date-entry"><label class="field">Leave date<input type="date" name="leaveDateInput" min="${dateInput(0)}" /></label><button type="button" class="button button-outline" data-action="add-leave-date">Add date</button></div><ul class="leave-date-list" data-leave-date-list aria-live="polite">${leaveDateListMarkup(dates)}</ul><input type="hidden" name="leaveDates" value="${esc(JSON.stringify(dates))}" /><label class="field">Schedule notes <span class="muted">(optional)</span><textarea name="schedule" maxlength="220" placeholder="Optional notes about your leave or regular schedule">${esc(scheduleText)}</textarea></label><div class="modal-footer"><button class="button button-dark" type="submit">Save availability</button></div></form>`);
   }
 
   function showReschedule(id) {
@@ -1640,14 +1694,18 @@
       return notify("Treatment category updated.");
     }
     if (type === "availability") {
+      const leaveDates = JSON.parse(values.leaveDates || "[]");
+      if (!Array.isArray(leaveDates) || leaveDates.some((date) => !isValidDateOnly(date))) {
+        return notify("Choose valid leave dates.");
+      }
       data.availability[currentUser.id] = {
-        status: values.status,
+        leaveDates: [...new Set(leaveDates)].sort(),
         schedule: values.schedule.trim()
       };
       await saveData();
       form.closest(".modal-backdrop")?.remove();
       render();
-      return notify("Your availability has been updated.");
+      return notify("Your leave dates have been updated.");
     }
     if (type === "clinic-schedule") {
       data.clinicSchedule = {
@@ -1829,6 +1887,24 @@
       clearTimeout(toastTimer);
       document.getElementById("toast")?.classList.remove("show");
       return;
+    } else if (action === "add-leave-date" || action === "remove-leave-date") {
+      const form = button.closest('form[data-form="availability"]');
+      if (!form) return;
+      const dates = selectedLeaveDates(form);
+      if (action === "add-leave-date") {
+        const input = form.querySelector('input[name="leaveDateInput"]');
+        if (!(input instanceof HTMLInputElement) || !isValidDateOnly(input.value) || input.value < dateInput(0)) {
+          return notify("Choose a valid date today or later.");
+        }
+        if (dates.includes(input.value)) return notify("That leave date is already added.");
+        dates.push(input.value);
+        dates.sort();
+        updateLeaveDateList(form, dates);
+        input.value = "";
+      } else {
+        updateLeaveDateList(form, dates.filter((date) => date !== button.dataset.date));
+      }
+      return;
     } else if (action === "dismiss-offline-banner") {
       offlineBannerDismissed = true;
       render();
@@ -1935,7 +2011,7 @@
       await saveData();
       render();
       notify("Treatment removed.");
-    } else if (action === "availability") modal("Set availability / leave", `<form class="form-stack" data-form="availability"><label class="field">Status<select name="status"><option value="Available">Available</option><option value="On leave">On leave</option></select></label><label class="field">Schedule or leave details<textarea name="schedule" required maxlength="220" placeholder="e.g. Monday–Friday, 9:00 AM–4:00 PM or On leave Nov. 30 – Dec. 5"></textarea></label><div class="modal-footer"><button class="button button-dark" type="submit">Save schedule</button></div></form>`);
+    } else if (action === "availability") showAvailabilityModal();
     else if (action === "clinic-hours") modal("Edit clinic schedule", `<form class="form-stack" data-form="clinic-schedule"><label class="field">Clinic status<select name="open"><option value="open" ${data.clinicSchedule.open ? "selected" : ""}>Open</option><option value="closed" ${data.clinicSchedule.open ? "" : "selected"}>Closed</option></select></label><label class="field">Clinic hours<textarea name="hours" required maxlength="220">${esc(data.clinicSchedule.hours)}</textarea></label><div class="modal-footer"><button class="button button-dark" type="submit">Save clinic schedule</button></div></form>`);
     else if (action === "edit-clinic") showWebsiteContentModal();
     else if (action === "edit-photo") showPhotoModal(button.dataset.slot, button.dataset.id);

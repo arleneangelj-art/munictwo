@@ -400,6 +400,10 @@ test("doctors can update only their own appointments through online and offline 
     offlineData.homepageTreatments[0].description = "Doctor changed description";
     offlineData.homepageTreatments[0].offers[0].description = "Doctor changed an existing treatment";
     offlineData.homepageTreatments[0].offers.push({ name: "New treatment", description: "Added by doctor" });
+    offlineData.availability[doctor.id] = {
+      leaveDates: ["2099-12-31", "2099-01-02", "2099-12-31"],
+      schedule: "  Clinic hours  "
+    };
     const offlineSave = await handleSupabaseApi({
       method: "PUT",
       route: "state",
@@ -412,6 +416,21 @@ test("doctors can update only their own appointments through online and offline 
     assert.equal(storedData.homepageTreatments[0].description, "Existing category");
     assert.equal(storedData.homepageTreatments[0].offers[0].description, "Existing treatment");
     assert.deepEqual(storedData.homepageTreatments[0].offers[1], { name: "New treatment", description: "Added by doctor" });
+    assert.deepEqual(storedData.availability[doctor.id], {
+      leaveDates: ["2099-01-02", "2099-12-31"],
+      schedule: "Clinic hours"
+    });
+
+    const invalidAvailabilityData = structuredClone(storedData);
+    invalidAvailabilityData.availability[doctor.id].leaveDates = ["2099-02-31"];
+    const invalidAvailabilitySave = await handleSupabaseApi({
+      method: "PUT",
+      route: "state",
+      headers: { cookie, host: "clinic.test", origin: "https://clinic.test" },
+      body: Buffer.from(JSON.stringify({ data: invalidAvailabilityData, version: revision }))
+    });
+    assert.equal(invalidAvailabilitySave.status, 400);
+    assert.deepEqual(storedData.availability[doctor.id].leaveDates, ["2099-01-02", "2099-12-31"]);
 
     const forgedData = structuredClone(storedData);
     forgedData.appointments.find((item) => item.id === "appt-other").status = "confirmed";
