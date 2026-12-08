@@ -7,6 +7,8 @@
   const OFFLINE_QUEUE_KEY = "mune-clinic-offline-queue-v1";
   const OFFLINE_CONTACT_KEY = "mune-clinic-offline-contacts-v1";
   const OFFLINE_MEDIA_DELETE_KEY = "mune-clinic-offline-media-deletes-v1";
+  const NOTIFICATION_READ_KEY = "mune-clinic-read-notifications-v1";
+  const CLINIC_TIME_ZONE = "Asia/Manila";
   const LEGACY_OFFLINE_BASELINE_MESSAGE = "This older offline backup has no complete merge baseline, so it cannot be safely synced automatically. Your changes remain saved on this device. Download and keep the backup, then contact your clinic administrator for manual recovery. Do not clear browser data or replace the online data.";
   const HOSTED_APP = !["localhost", "127.0.0.1", ""].includes(location.hostname);
   const MAX_IMAGE_SIZE = 3 * 1024 * 1024;
@@ -35,6 +37,21 @@
     const date = new Date(`${value}T00:00:00.000Z`);
     return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
   };
+  function isWithinClinicHours(date = new Date()) {
+    const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", {
+      timeZone: CLINIC_TIME_ZONE,
+      weekday: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23"
+    }).formatToParts(date).map((part) => [part.type, part.value]));
+    const minutes = Number(parts.hour) * 60 + Number(parts.minute);
+    return ["Mon", "Tue", "Wed", "Thu", "Fri"].includes(parts.weekday)
+      && minutes >= 9 * 60 && minutes < 17 * 60;
+  }
+  function clinicIsOpen() {
+    return Boolean(data.clinicSchedule.open) && isWithinClinicHours();
+  }
   const initialData = () => ({
     users: [],
     appointments: [],
@@ -70,13 +87,14 @@
       { id: "ann-1", title: "A considered first step", body: "Every treatment journey begins with a private consultation. Our team will take the time to understand your goals and answer your questions.", date: dateInput(0) },
       { id: "ann-2", title: "Your comfort comes first", body: "Please contact the clinic if you need to adjust your appointment. We are here to help make your visit as comfortable as possible.", date: dateInput(-1) }
     ],
+    notifications: [],
     availability: {},
     clinicSchedule: {
       open: true,
-      hours: "Monday – Saturday, 9:00 AM – 5:00 PM"
+      hours: "Monday – Friday, 9:00 AM – 5:00 PM"
     },
     clinicInfo: {
-      hours: "By appointment, Monday – Saturday",
+      hours: "Monday – Friday, 9:00 AM – 5:00 PM",
       phone: "",
       email: "",
       address: "",
@@ -100,6 +118,7 @@
   let currentUser = serverAuthMode ? null : getSessionUser();
   let activeSection = "overview";
   let appointmentFilter = "all";
+  let lastRenderedClinicOpen = null;
   let toastTimer;
 
   function loadData() {
@@ -120,10 +139,11 @@
             }))
           : base.homepageTreatments,
         announcements: Array.isArray(parsed.announcements) ? parsed.announcements : base.announcements,
+        notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
         availability: parsed.availability || {},
         clinicSchedule: Object.assign({
           open: true,
-          hours: "Monday – Saturday, 9:00 AM – 5:00 PM"
+          hours: "Monday – Friday, 9:00 AM – 5:00 PM"
         }, parsed.clinicSchedule || {}),
         clinicInfo: Object.assign(base.clinicInfo, parsed.clinicInfo || {}),
         contactInquiries: Array.isArray(parsed.contactInquiries) ? parsed.contactInquiries : [],
@@ -783,6 +803,7 @@
       ? `<div class="offline-status-banner" role="status"><div>${offlineConflict ? "Offline changes conflict with newer online data. Your changes remain saved on this device. " : "You are offline. Changes are saved on this device and will sync when reconnected. "}${offlineConflictMessage ? `<span class="offline-status-details">${esc(offlineConflictMessage)}</span>` : ""}${offlineConflict ? `<button type="button" class="text-link" data-action="download-offline">Download offline backup</button>` : ""}</div><button type="button" class="offline-status-close" data-action="dismiss-offline-banner" aria-label="Close offline notice">&times;</button></div>`
       : "";
     document.getElementById("app").innerHTML = `${banner}${currentUser ? renderPortal() : renderHome()}`;
+    lastRenderedClinicOpen = currentUser ? clinicIsOpen() : null;
     if (location.hash && !currentUser) {
       const target = document.querySelector(location.hash);
       if (target) target.scrollIntoView({ behavior: "smooth" });
@@ -865,12 +886,13 @@
   function renderPortal() {
     const roleNav = navByRole[currentUser.role] || navByRole.patient;
     const sectionTitle = roleNav.find((item) => item[0] === activeSection)?.[1] || "Overview";
+    const unreadCount = unreadNotifications().length;
     return `<div class="portal"><aside class="sidebar" id="sidebar">
         <a class="brand" href="#" data-action="navigate" data-section="overview"><span class="brand-name">MUNÉ<sup style="font:8px var(--sans);vertical-align:top;letter-spacing:0">®</sup></span><span class="brand-sub">FACIAL COSMETIC SURGERY</span></a>
         <div class="side-label">Workspace</div><nav class="side-nav">${roleNav.map(([id, label, icon]) => `<button class="${activeSection === id ? "active" : ""}" data-action="navigate" data-section="${id}"><span class="side-icon">${icon}</span>${label}</button>`).join("")}</nav>
         <div class="sidebar-bottom"><div class="user-chip">${avatarMarkup(currentUser)}<div><strong>${esc(fullName(currentUser))}</strong><small>${esc(roleTitle(currentUser.role))}</small></div></div><button class="logout-button" data-action="logout">↗&nbsp; Sign out</button></div>
       </aside><div class="mobile-overlay" id="mobile-overlay" data-action="close-menu"></div>
-      <div class="portal-main"><header class="topbar"><div class="topbar-left"><button class="icon-button menu-toggle" data-action="portal-menu" aria-label="Open menu">☰</button><h1>${esc(sectionTitle)}</h1><span class="topbar-date">${today.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</span></div><div class="topbar-right"><button class="icon-button notification" data-action="notifications" aria-label="Announcements">♧</button>${avatarMarkup(currentUser)}</div></header>
+      <div class="portal-main"><header class="topbar"><div class="topbar-left"><button class="icon-button menu-toggle" data-action="portal-menu" aria-label="Open menu">☰</button><h1>${esc(sectionTitle)}</h1><span class="topbar-date">${today.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</span></div><div class="topbar-right"><button class="icon-button notification ${unreadCount ? "has-notifications" : ""}" id="notification-button" data-action="notifications" aria-label="${unreadCount ? `${unreadCount} unread notifications` : "Notifications"}">♧</button>${avatarMarkup(currentUser)}</div></header>
         <main class="portal-content">${renderSection(activeSection)}</main></div></div>`;
   }
 
@@ -941,7 +963,7 @@
     return `<div class="welcome-row"><div><span class="eyebrow">${esc(roleTitle(currentUser.role))} workspace</span><h2>${isPatient ? "Welcome back, " : "Good "}${isPatient ? esc(currentUser.firstName) : greeting()}, ${isPatient ? "" : esc(currentUser.firstName)}${isPatient ? "" : "."}</h2><p>${isPatient ? "Your care journey, thoughtfully organized." : "Here’s what’s happening at MUNÉ today."}</p></div>${isPatient ? `<button class="button button-gold" data-action="book">Book a consultation&nbsp; →</button>` : ""}</div>
       <div class="stat-grid">${stats.map(([label, value, note]) => `<article class="stat-card"><span class="stat-label">${label}</span><strong>${value}</strong><small>${note}</small></article>`).join("")}</div>
       <div class="content-grid"><section class="panel"><div class="panel-header"><h3>${currentUser.role === "patient" ? "Your upcoming appointments" : "Today’s schedule"}</h3><button class="text-link" data-action="navigate" data-section="appointments">View all&nbsp; →</button></div><div class="panel-body">${renderAppointmentList(upcoming.slice(0, 5), currentUser.role === "patient")}</div></section>
-      <section class="panel"><div class="panel-header"><h3>Clinic today</h3><span class="clinic-status ${data.clinicSchedule.open ? "open" : "closed"}">${data.clinicSchedule.open ? "Open" : "Closed"}</span></div><div class="panel-body">${renderClinicSnapshot(upcoming, allAppointments)}</div></section></div>
+      <section class="panel"><div class="panel-header"><h3>Clinic today</h3><span class="clinic-status ${clinicIsOpen() ? "open" : "closed"}">${clinicIsOpen() ? "Open" : "Closed"}</span></div><div class="panel-body">${renderClinicSnapshot(upcoming, allAppointments)}</div></section></div>
       ${isPatient ? `<div class="quick-actions"><button class="quick-action" data-action="book"><span>＋</span><div><strong>Book a visit</strong><small>Choose a treatment and time</small></div></button><button class="quick-action" data-action="navigate" data-section="services"><span>✧</span><div><strong>Explore treatments</strong><small>Learn about your options</small></div></button><button class="quick-action" data-action="navigate" data-section="profile"><span>○</span><div><strong>Update your profile</strong><small>Keep your details current</small></div></button></div>` : ""}
       ${currentUser.role === "admin" || currentUser.role === "secretary" ? `<div class="quick-actions"><button class="quick-action" data-action="book"><span>＋</span><div><strong>Schedule an appointment</strong><small>Book for a patient</small></div></button><button class="quick-action" data-action="navigate" data-section="team"><span>♧</span><div><strong>Care team</strong><small>Manage staff access</small></div></button><button class="quick-action" data-action="navigate" data-section="schedule"><span>▦</span><div><strong>Clinic schedule</strong><small>Review daily appointments</small></div></button></div>` : ""}`;
   }
@@ -1058,8 +1080,8 @@
   function renderSchedule() {
     const isDoctor = currentUser.role === "doctor";
     const doctors = data.users.filter((user) => user.role === "doctor" && user.active !== false);
-    const clinicStatus = data.clinicSchedule.open ? "Open" : "Closed";
-    const clinicStatusClass = data.clinicSchedule.open ? "confirmed" : "cancelled";
+    const clinicStatus = clinicIsOpen() ? "Open" : "Closed";
+    const clinicStatusClass = clinicIsOpen() ? "confirmed" : "cancelled";
     const toolbarAction = isDoctor
       ? `<button class="button button-gold button-sm" data-action="availability">Set availability / leave</button>`
       : currentUser.role === "admin"
@@ -1279,28 +1301,49 @@
   }
 
   function clinicUpdates() {
-    let items = data.appointments.slice();
-    if (currentUser.role === "doctor") {
-      items = items.filter((item) => item.doctorId === currentUser.id);
-    } else if (currentUser.role === "patient") {
-      items = items.filter((item) => item.patientId === currentUser.id);
-    } else if (currentUser.role === "secretary") {
-      items = items.filter((item) => item.status === "pending");
-    } else if (currentUser.role === "admin") {
-      items = items.filter((item) => item.status === "pending");
+    const items = (data.notifications || [])
+      .filter((item) => item.recipientId === currentUser.id)
+      .sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
+    return items.map((item) => `<article class="announcement"><strong>${esc(item.title)}</strong><p>${esc(item.body)}</p><small>${esc(new Date(item.createdAt).toLocaleString())}</small></article>`).join("");
+  }
+
+  function readNotificationIds() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(`${NOTIFICATION_READ_KEY}-${currentUser.id}`) || "[]");
+      return new Set(Array.isArray(saved) ? saved.filter((id) => typeof id === "string") : []);
+    } catch (error) {
+      console.error("Unable to read notification status.", error);
+      return new Set();
     }
-    items.sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || "") || (b.date + b.time).localeCompare(a.date + a.time));
-    return items.map((item) => {
-      const title = currentUser.role === "doctor"
-        ? `${patientName(item.patientId)} requested a consultation`
-        : currentUser.role === "patient"
-          ? `Consultation ${item.status}`
-          : `${patientName(item.patientId)} requested a consultation`;
-      const detail = currentUser.role === "patient"
-        ? `${serviceName(item.serviceId)} · ${doctorName(item.doctorId)}`
-        : `${serviceName(item.serviceId)} · ${doctorName(item.doctorId)}`;
-      return `<article class="announcement"><strong>${esc(title)}</strong><p>${esc(detail)}<br />${dateLabel(item.date)} at ${appointmentTime(item.time)}</p><small>${esc(item.status)}</small></article>`;
-    }).join("");
+  }
+
+  function unreadNotifications() {
+    if (!currentUser) return [];
+    const readIds = readNotificationIds();
+    return (data.notifications || []).filter((item) =>
+      item.recipientId === currentUser.id && !readIds.has(item.id)
+    );
+  }
+
+  function markNotificationsRead() {
+    const readIds = readNotificationIds();
+    for (const item of data.notifications || []) {
+      if (item.recipientId === currentUser.id) readIds.add(item.id);
+    }
+    localStorage.setItem(`${NOTIFICATION_READ_KEY}-${currentUser.id}`, JSON.stringify([...readIds].slice(-1000)));
+  }
+
+  async function refreshNotifications() {
+    if (!currentUser || !serverAuthMode || offlineMode || !navigator.onLine) return;
+    const userId = currentUser.id;
+    const result = await apiRequest("/api/notifications");
+    if (!currentUser || currentUser.id !== userId || !Array.isArray(result.notifications)) return;
+    data.notifications = result.notifications;
+    const button = document.getElementById("notification-button");
+    if (!button) return;
+    const unreadCount = unreadNotifications().length;
+    button.classList.toggle("has-notifications", unreadCount > 0);
+    button.setAttribute("aria-label", unreadCount ? `${unreadCount} unread notifications` : "Notifications");
   }
 
   function showPatientModal() {
@@ -1709,9 +1752,10 @@
     }
     if (type === "clinic-schedule") {
       data.clinicSchedule = {
-        open: values.open === "open",
-        hours: values.hours.trim()
+        open: values.open === "automatic",
+        hours: "Monday – Friday, 9:00 AM – 5:00 PM"
       };
+      data.clinicInfo.hours = data.clinicSchedule.hours;
       await saveData();
       form.closest(".modal-backdrop")?.remove();
       render();
@@ -2012,7 +2056,7 @@
       render();
       notify("Treatment removed.");
     } else if (action === "availability") showAvailabilityModal();
-    else if (action === "clinic-hours") modal("Edit clinic schedule", `<form class="form-stack" data-form="clinic-schedule"><label class="field">Clinic status<select name="open"><option value="open" ${data.clinicSchedule.open ? "selected" : ""}>Open</option><option value="closed" ${data.clinicSchedule.open ? "" : "selected"}>Closed</option></select></label><label class="field">Clinic hours<textarea name="hours" required maxlength="220">${esc(data.clinicSchedule.hours)}</textarea></label><div class="modal-footer"><button class="button button-dark" type="submit">Save clinic schedule</button></div></form>`);
+    else if (action === "clinic-hours") modal("Edit clinic schedule", `<form class="form-stack" data-form="clinic-schedule"><label class="field">Clinic status<select name="open"><option value="automatic" ${data.clinicSchedule.open ? "selected" : ""}>Automatic · Monday–Friday, 9:00 AM–5:00 PM</option><option value="closed" ${data.clinicSchedule.open ? "" : "selected"}>Closed manually</option></select></label><p class="user-notice">Outside the scheduled days or hours, the clinic status automatically changes to closed.</p><div class="modal-footer"><button class="button button-dark" type="submit">Save clinic schedule</button></div></form>`);
     else if (action === "edit-clinic") showWebsiteContentModal();
     else if (action === "edit-photo") showPhotoModal(button.dataset.slot, button.dataset.id);
     else if (action === "delete-photo") removeWebsitePhoto(button.dataset.id).catch((error) => {
@@ -2028,6 +2072,13 @@
       notify("Enquiry marked as resolved.");
     }
     else if (action === "notifications") {
+      try {
+        await refreshNotifications();
+      } catch (error) {
+        if (!isTemporaryNetworkError(error)) throw error;
+      }
+      markNotificationsRead();
+      render();
       const list = clinicUpdates() || `<div class="empty-state">You’re all caught up.</div>`;
       modal("Clinic updates", list);
     }
@@ -2055,6 +2106,16 @@
       notify(error.message || "We couldn’t complete that request. Please try again.");
     });
   });
+  setInterval(() => {
+    if (currentUser && !document.querySelector(".modal-backdrop") && clinicIsOpen() !== lastRenderedClinicOpen) {
+      render();
+    }
+  }, 30000);
+  setInterval(() => {
+    refreshNotifications().catch((error) => {
+      if (!isTemporaryNetworkError(error)) console.error("Unable to refresh notifications.", error);
+    });
+  }, 30000);
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Enter" || event.isComposing || !(event.target instanceof HTMLInputElement)) return;
     const form = event.target.form;

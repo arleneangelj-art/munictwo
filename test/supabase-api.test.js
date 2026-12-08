@@ -116,6 +116,7 @@ test("patient consultation requests retry concurrent state updates without losin
     assert.equal(revision, 6);
     assert.equal(storedData.appointments.find((item) => item.id === "appt-existing").status, "confirmed");
     assert.equal(storedData.appointments.filter((item) => item.id === appointment.id).length, 1);
+    assert.equal(storedData.notifications.filter((item) => item.recipientId === doctor.id).length, 1);
     assert.equal(JSON.parse(result.body.toString("utf8")).data.appointments.length, 2);
 
     const repeated = await handleSupabaseApi(request);
@@ -159,6 +160,14 @@ test("patient consultation requests retry concurrent state updates without losin
     const doctorUnsignedToken = `${encodedHeader}.${doctorTokenPayload}`;
     const doctorSignature = createHmac("sha256", secret).update(doctorUnsignedToken).digest("base64url");
     const doctorCookie = `mune_session=${doctorUnsignedToken}.${doctorSignature}`;
+    const doctorNotifications = await handleSupabaseApi({
+      method: "GET",
+      route: "notifications",
+      headers: { cookie: doctorCookie, host: "clinic.test" }
+    });
+    const visibleDoctorNotifications = JSON.parse(doctorNotifications.body.toString("utf8")).notifications;
+    assert.equal(visibleDoctorNotifications.length, 1);
+    assert.ok(visibleDoctorNotifications.every((item) => item.recipientId === doctor.id));
     const doctorProfileData = structuredClone(storedData);
     doctorProfileData.users.find((item) => item.id === doctor.id).firstName = "Alexandra";
     doctorProfileData.photos.push({
@@ -315,6 +324,7 @@ test("doctors can update only their own appointments through online and offline 
   const admin = { id: "admin-1", firstName: "Clinic", lastName: "Admin", email: "admin@example.com", role: "admin", active: true, passwordHash };
   const doctor = { id: "doctor-1", firstName: "Dr", lastName: "One", email: "doctor@example.com", role: "doctor", active: true, passwordHash };
   const otherDoctor = { id: "doctor-2", firstName: "Dr", lastName: "Two", email: "other@example.com", role: "doctor", active: true, passwordHash };
+  const patient = { id: "patient-appt-complete", firstName: "Pat", lastName: "Patient", email: "patient@example.com", role: "patient", active: true, passwordHash };
   const appointment = (id, assignedDoctorId, status) => ({
     id,
     patientId: `patient-${id}`,
@@ -327,7 +337,7 @@ test("doctors can update only their own appointments through online and offline 
     createdAt: "2029-12-01T00:00:00.000Z"
   });
   let storedData = {
-    users: [admin, doctor, otherDoctor],
+    users: [admin, doctor, otherDoctor, patient],
     services: [],
     homepageTreatments: [{
       title: "Facial surgery",
@@ -361,6 +371,14 @@ test("doctors can update only their own appointments through online and offline 
   const unsignedToken = `${encodedHeader}.${encodedPayload}`;
   const signature = createHmac("sha256", secret).update(unsignedToken).digest("base64url");
   const cookie = `mune_session=${unsignedToken}.${signature}`;
+  const patientPayload = Buffer.from(JSON.stringify({
+    sub: patient.id,
+    exp: Math.floor(Date.now() / 1000) + 3600,
+    pwdv: createHash("sha256").update(passwordHash).digest("hex")
+  })).toString("base64url");
+  const patientUnsignedToken = `${encodedHeader}.${patientPayload}`;
+  const patientSignature = createHmac("sha256", secret).update(patientUnsignedToken).digest("base64url");
+  const patientCookie = `mune_session=${patientUnsignedToken}.${patientSignature}`;
 
   global.fetch = async (input, options) => {
     const url = new URL(input);
@@ -388,6 +406,20 @@ test("doctors can update only their own appointments through online and offline 
     assert.equal((await statusRequest("appt-complete", "confirmed")).status, 200);
     assert.equal((await statusRequest("appt-complete", "completed")).status, 200);
     assert.equal(storedData.appointments.find((item) => item.id === "appt-complete").status, "completed");
+    const patientNotifications = await handleSupabaseApi({
+      method: "GET",
+      route: "notifications",
+      headers: { cookie: patientCookie, host: "clinic.test" }
+    });
+    const visiblePatientNotifications = JSON.parse(patientNotifications.body.toString("utf8")).notifications;
+    assert.equal(visiblePatientNotifications.length, 2);
+    assert.ok(visiblePatientNotifications.every((item) => item.recipientId === patient.id));
+    const doctorNotifications = await handleSupabaseApi({
+      method: "GET",
+      route: "notifications",
+      headers: { cookie, host: "clinic.test" }
+    });
+    assert.deepEqual(JSON.parse(doctorNotifications.body.toString("utf8")).notifications, []);
     assert.equal((await statusRequest("appt-cancel", "cancelled")).status, 200);
     assert.equal((await statusRequest("appt-cancel-confirmed", "cancelled")).status, 200);
     assert.equal((await statusRequest("appt-other", "confirmed")).status, 403);

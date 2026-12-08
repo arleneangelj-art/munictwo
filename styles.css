@@ -194,7 +194,7 @@ label.field { display: grid; gap: 7px; color: #66675f; font-size: 11px; font-wei
 .topbar-date { color: var(--muted); font-size: 13px; }
 .topbar-right { display: flex; align-items: center; gap: 15px; }
 .notification { position: relative; }
-.notification::after { position: absolute; top: 7px; right: 8px; width: 5px; height: 5px; border-radius: 50%; background: #a98651; content: ""; }
+.notification.has-notifications::after { position: absolute; top: 7px; right: 8px; width: 6px; height: 6px; border-radius: 50%; background: #c94b45; content: ""; }
 .portal-content { max-width: 1400px; margin: auto; padding: 34px 4.5% 55px; }
 .welcome-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 26px; }
 .welcome-row h2 { margin: 8px 0 4px; font: 400 38px var(--serif); }
