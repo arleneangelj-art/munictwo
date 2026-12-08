@@ -238,10 +238,14 @@ label.field { display: grid; gap: 7px; color: #66675f; font-size: 11px; font-wei
 .announcement small { display: block; margin-top: 8px; color: var(--gold); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; }
 .table-wrap { width: 100%; overflow: visible; }
 table { width: 100%; table-layout: fixed; border-collapse: collapse; text-align: left; }
+.filter-tabs + .panel .table-wrap { overflow-x: auto; }
+.filter-tabs + .panel table { min-width: 760px; }
+.filter-tabs + .panel th:last-child { width: 170px; }
 th { padding: 12px 15px; background: #faf9f6; color: var(--muted); font-size: 11px; letter-spacing: .1em; text-transform: uppercase; white-space: nowrap; }
 td { padding: 13px 15px; border-top: 1px solid #efede8; color: #4a4b46; font-size: 13px; vertical-align: middle; overflow-wrap: anywhere; }
 td strong { color: var(--ink); font-size: 13px; font-weight: 600; }
-.table-actions { display: flex; gap: 6px; align-items: center; }
+.table-actions { display: flex; flex-wrap: nowrap; gap: 6px; align-items: center; white-space: nowrap; }
+.table-actions .button, .table-actions .text-link { flex: 0 0 auto; white-space: nowrap; }
 .action-menu { position: relative; display: inline-block; }
 .action-menu-trigger { min-width: 92px; display: inline-flex; align-items: center; justify-content: space-between; gap: 10px; border: 1px solid var(--line); border-radius: 2px; padding: 9px 11px; background: white; color: var(--ink); font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
 .action-menu-trigger:hover, .action-menu.open .action-menu-trigger { border-color: var(--gold); color: var(--gold); }
