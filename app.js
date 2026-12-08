@@ -1006,7 +1006,8 @@
     const app = document.getElementById("app");
     app.innerHTML = `<main class="auth-screen"><section class="auth-aside"><a class="brand" href="#" data-action="home"><span class="brand-name">MUNÉ<sup style="font:9px var(--sans);vertical-align:top;letter-spacing:0">®</sup></span><span class="brand-sub">FACIAL COSMETIC SURGERY</span></a><blockquote>“Care that sees you, listens to you, and helps you feel like yourself.”</blockquote><p>Considered care. Natural confidence.</p></section><div class="auth-main-wrap"><button class="back-home" data-action="home">←&nbsp; Back to MUNÉ</button><section class="auth-main"><span class="eyebrow">${register ? "Your journey begins here" : "Welcome back"}</span><h1>${register ? "Create your account" : "Sign in to MUNÉ"}</h1><p>${register ? "Create a patient account to manage your appointments and connect with our care team." : "Access your personal clinic workspace."}</p>
       <form class="form-stack" data-form="${register ? "register" : "login"}">${register ? `<div class="form-row"><label class="field">First name<input required name="firstName" autocomplete="given-name" /></label><label class="field">Last name<input required name="lastName" autocomplete="family-name" /></label></div>` : ""}
-        <label class="field">Email address<input type="email" name="email" required autocomplete="email" /></label><label class="field">Password<input type="password" name="password" required minlength="8" autocomplete="${register ? "new-password" : "current-password"}" /></label>
+        <label class="field">Email address<input type="email" name="email" required autocomplete="email" /></label>
+        <div class="auth-password-field"><label class="field" for="auth-password">Password</label><div class="password-input-wrap"><input class="input" id="auth-password" type="password" name="password" required minlength="8" autocomplete="${register ? "new-password" : "current-password"}" /><button class="password-toggle" type="button" data-action="toggle-password" aria-controls="auth-password" aria-label="Show password" aria-pressed="false"><svg class="eye-visible" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.7-7 10-7 10 7 10 7-3.7 7-10 7-10-7-10-7Z"></path><circle cx="12" cy="12" r="3"></circle></svg><svg class="eye-hidden" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.7-7 10-7 10 7 10 7-3.7 7-10 7-10-7-10-7Z"></path><circle cx="12" cy="12" r="3"></circle><path d="m3 3 18 18"></path></svg></button></div></div>
         ${register ? `<label class="field">Phone number <span class="muted">(optional)</span><input type="tel" name="phone" autocomplete="tel" /></label>${!hasAdmin ? `<label class="field">Account type<select name="role"><option value="patient">Patient</option><option value="admin">Clinic administrator</option></select></label>` : ""}` : ""}
         <button class="button button-dark" type="submit">${register ? "Create account" : "Sign in"}&nbsp; →</button></form>
       <div class="auth-switch">${register ? "Already have an account?" : "New to MUNÉ?"} <button data-action="auth" data-mode="${register ? "login" : "register"}">${register ? "Sign in" : "Create an account"}</button></div></section></div></main>`;
@@ -1600,6 +1601,14 @@
       render();
       window.scrollTo(0, 0);
     } else if (action === "auth") showAuth(button.dataset.mode);
+    else if (action === "toggle-password") {
+    const input = document.getElementById(button.getAttribute("aria-controls"));
+    if (!(input instanceof HTMLInputElement)) return;
+    const showPassword = input.type === "password";
+    input.type = showPassword ? "text" : "password";
+    button.setAttribute("aria-pressed", String(showPassword));
+    button.setAttribute("aria-label", showPassword ? "Hide password" : "Show password");
+    }
     else if (action === "menu") document.getElementById("site-nav")?.classList.toggle("open");
     else if (action === "portal-menu") {
       document.getElementById("sidebar")?.classList.toggle("open");

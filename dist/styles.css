@@ -42,8 +42,8 @@ img { display: block; max-width: 100%; }
 .button-sm { padding: 9px 13px; font-size: 12px; }
 .icon-button { width: 38px; height: 38px; display: inline-grid; place-items: center; border: 1px solid var(--line); border-radius: 50%; background: transparent; color: var(--ink); }
 .icon-button:hover { border-color: var(--gold); color: var(--gold); }
-.site-header { position: fixed; z-index: 5; top: 0; left: 0; width: 100%; height: 82px; display: flex; align-items: center; justify-content: space-between; padding: 0 7.3%; border-bottom: 1px solid rgba(255,255,255,.25); background: rgba(41,42,39,.18); backdrop-filter: blur(10px); color: var(--white); transform: translateY(0); transition: transform .35s ease, background .35s ease, opacity .25s ease; }
-.site-header.header-scrolling { transform: translateY(-100%); opacity: 0; pointer-events: none; }
+.site-header { position: fixed; z-index: 5; top: 0; left: 0; width: 100%; height: 82px; display: flex; align-items: center; justify-content: space-between; padding: 0 7.3%; border-bottom: 1px solid rgba(255,255,255,.25); background: rgba(41,42,39,.18); backdrop-filter: blur(10px); color: var(--white); transition: background .35s ease, border-color .35s ease; }
+.site-header.header-scrolled { border-bottom-color: rgba(255,255,255,.1); background: rgba(41,42,39,.94); }
 .brand { display: flex; flex-direction: column; line-height: 1; }
 .brand-name { font-family: var(--serif); font-size: 28px; letter-spacing: .2em; }
 .brand-sub { margin-top: 6px; font-size: 9px; letter-spacing: .18em; }
@@ -285,6 +285,15 @@ td strong { color: var(--ink); font-size: 13px; font-weight: 600; }
 .auth-main > p { margin: 0 0 29px; color: var(--muted); font-size: 12px; line-height: 1.8; }
 .auth-switch { margin-top: 21px; color: var(--muted); text-align: center; font-size: 11px; }
 .auth-switch button { border: 0; background: transparent; color: var(--gold); font-weight: 700; }
+.auth-password-field { display: grid; gap: 7px; }
+.password-input-wrap { position: relative; }
+.password-input-wrap .input { padding-right: 48px; }
+.password-toggle { position: absolute; top: 50%; right: 9px; display: grid; width: 32px; height: 32px; place-items: center; transform: translateY(-50%); border: 0; background: transparent; color: var(--muted); cursor: pointer; }
+.password-toggle:hover { color: var(--gold); }
+.password-toggle:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
+.password-toggle svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.password-toggle .eye-hidden, .password-toggle[aria-pressed="true"] .eye-visible { display: none; }
+.password-toggle[aria-pressed="true"] .eye-hidden { display: block; }
 .back-home { position: absolute; top: 26px; left: 26px; border: 0; background: transparent; color: var(--ink); font-size: 11px; }
 .auth-main-wrap { position: relative; display: grid; align-items: center; }
 .user-notice { margin-top: 19px; padding: 12px; border: 1px solid var(--line); background: #f5f2eb; color: #67665f; font-size: 10px; line-height: 1.7; }

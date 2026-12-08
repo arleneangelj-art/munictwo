@@ -285,6 +285,15 @@ td strong { color: var(--ink); font-size: 13px; font-weight: 600; }
 .auth-main > p { margin: 0 0 29px; color: var(--muted); font-size: 12px; line-height: 1.8; }
 .auth-switch { margin-top: 21px; color: var(--muted); text-align: center; font-size: 11px; }
 .auth-switch button { border: 0; background: transparent; color: var(--gold); font-weight: 700; }
+.auth-password-field { display: grid; gap: 7px; }
+.password-input-wrap { position: relative; }
+.password-input-wrap .input { padding-right: 48px; }
+.password-toggle { position: absolute; top: 50%; right: 9px; display: grid; width: 32px; height: 32px; place-items: center; transform: translateY(-50%); border: 0; background: transparent; color: var(--muted); cursor: pointer; }
+.password-toggle:hover { color: var(--gold); }
+.password-toggle:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
+.password-toggle svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.password-toggle .eye-hidden, .password-toggle[aria-pressed="true"] .eye-visible { display: none; }
+.password-toggle[aria-pressed="true"] .eye-hidden { display: block; }
 .back-home { position: absolute; top: 26px; left: 26px; border: 0; background: transparent; color: var(--ink); font-size: 11px; }
 .auth-main-wrap { position: relative; display: grid; align-items: center; }
 .user-notice { margin-top: 19px; padding: 12px; border: 1px solid var(--line); background: #f5f2eb; color: #67665f; font-size: 10px; line-height: 1.7; }
