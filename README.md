@@ -19,6 +19,12 @@ The local server uses the same Supabase project as the live app unless `LOCAL_DA
 
 If `clinic-media` is missing from an existing deployment, the API will create the private bucket automatically when the next photo is uploaded. Redeploy the updated app for this recovery behavior.
 
+## Aftercare conversations
+
+The patient and doctor dashboards include private aftercare conversations for patient/doctor pairs with a non-cancelled appointment assignment. Messages, read receipts, recovery instructions, status, and clinical follow-up notes are persisted in the existing Supabase `clinic_app_state` JSON document. Recovery photos use the existing private `clinic-media` bucket and are served through authenticated API routes; they are not public URLs and are not included in the browser's offline cache. No additional SQL migration is required when the existing state table and private media bucket are configured.
+
+Aftercare messaging and photo uploads require an active connection. Only the patient, their assigned doctor, and administrators can access a conversation; secretaries do not receive aftercare access. Patients can see the status and recovery instructions, while clinical follow-up notes remain visible only to doctors and administrators.
+
 ## Optional: copy existing local records to a new Supabase project
 
 This is a **one-time copy**. It reads your local database through the running local app and writes to Supabase. It does not delete or change local MySQL records. Only run it when the Supabase `clinic_app_state` table is empty; it stops rather than overwriting existing online data.

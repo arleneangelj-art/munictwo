@@ -570,3 +570,177 @@ test("photo uploads create the storage bucket when Supabase reports it missing",
     }
   }
 });
+
+test("aftercare conversations enforce assigned pairs, persist messages, read receipts, and private notes", async () => {
+  const savedFetch = global.fetch;
+  const env = {
+    SUPABASE_URL: process.env.SUPABASE_URL,
+    SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY,
+    SESSION_SECRET: process.env.SESSION_SECRET
+  };
+  const secret = "test-session-secret-with-at-least-thirty-two-bytes";
+  const passwordHash = "stored-test-password-hash";
+  const users = [
+    { id: "patient-1", firstName: "Pat", lastName: "One", email: "pat1@example.com", role: "patient", active: true, passwordHash },
+    { id: "patient-2", firstName: "Sam", lastName: "Two", email: "pat2@example.com", role: "patient", active: true, passwordHash },
+    { id: "doctor-1", firstName: "Alex", lastName: "One", email: "doc1@example.com", role: "doctor", active: true, passwordHash },
+    { id: "doctor-2", firstName: "Lee", lastName: "Two", email: "doc2@example.com", role: "doctor", active: true, passwordHash },
+    { id: "admin-1", firstName: "Clinic", lastName: "Admin", email: "admin@example.com", role: "admin", active: true, passwordHash }
+  ];
+  let storedData = {
+    users,
+    appointments: [
+      { id: "appt-1", patientId: "patient-1", doctorId: "doctor-1", status: "completed" },
+      { id: "appt-2", patientId: "patient-2", doctorId: "doctor-2", status: "completed" }
+    ],
+    services: [],
+    photos: [],
+    contactInquiries: [],
+    aftercareCases: [],
+    aftercareMessages: [],
+    notifications: []
+  };
+  let revision = 1;
+  const cookieFor = (user) => {
+    const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
+    const payload = Buffer.from(JSON.stringify({
+      sub: user.id,
+      exp: Math.floor(Date.now() / 1000) + 3600,
+      pwdv: createHash("sha256").update(passwordHash).digest("hex")
+    })).toString("base64url");
+    const unsigned = `${header}.${payload}`;
+    const signature = createHmac("sha256", secret).update(unsigned).digest("base64url");
+    return `mune_session=${unsigned}.${signature}`;
+  };
+  const request = (user, method, route, body) => ({
+    method,
+    route,
+    headers: { cookie: cookieFor(user), host: "clinic.test", origin: "https://clinic.test" },
+    body: Buffer.from(JSON.stringify(body || {}))
+  });
+
+  process.env.SUPABASE_URL = "https://supabase.test";
+  process.env.SUPABASE_SERVICE_ROLE_KEY = "service-role-test-key";
+  process.env.SESSION_SECRET = secret;
+  global.fetch = async (input, options) => {
+    const url = new URL(input);
+    if (url.pathname === "/rest/v1/clinic_app_state" && options.method === "GET") {
+      return new Response(JSON.stringify([{ payload: storedData, revision }]), { status: 200 });
+    }
+    if (url.pathname === "/storage/v1/object/clinic-media/aftercare-photo-one" && options.method === "POST") {
+      return new Response(JSON.stringify({ Key: "clinic-media/aftercare-photo-one" }), { status: 200 });
+    }
+    if (url.pathname === "/storage/v1/object/clinic-media/aftercare-photo-one" && options.method === "GET") {
+      return new Response(Buffer.from([0xff, 0xd8, 0xff]), { status: 200, headers: { "content-type": "image/jpeg" } });
+    }
+    if (url.pathname === "/rest/v1/rpc/mune_save_state" && options.method === "POST") {
+      const save = JSON.parse(options.body);
+      assert.equal(save.p_expected_revision, revision);
+      storedData = save.p_payload;
+      revision += 1;
+      return new Response(JSON.stringify(revision), { status: 200 });
+    }
+    throw new Error(`Unexpected Supabase request: ${options.method} ${url.pathname}`);
+  };
+
+  try {
+    const imageUpload = await handleSupabaseApi({
+      method: "PUT",
+      route: "aftercare/media/aftercare-photo-one",
+      headers: {
+        cookie: cookieFor(users[0]),
+        host: "clinic.test",
+        origin: "https://clinic.test",
+        "content-type": "image/jpeg",
+        "x-aftercare-patient": "patient-1",
+        "x-aftercare-doctor": "doctor-1"
+      },
+      body: Buffer.from([0xff, 0xd8, 0xff])
+    });
+    assert.equal(imageUpload.status, 200);
+    const patientMessage = await handleSupabaseApi(request(users[0], "POST", "aftercare/messages", {
+      patientId: "patient-1",
+      doctorId: "doctor-1",
+      id: "msg-patient-one",
+      text: "My incision is healing well.",
+      attachment: { id: "aftercare-photo-one", fileName: "recovery.jpg", mimeType: "image/jpeg" }
+    }));
+    assert.equal(patientMessage.status, 201);
+    assert.equal(storedData.aftercareMessages.length, 1);
+    assert.equal(storedData.aftercareCases[0].status, "Awaiting Aftercare");
+    assert.equal(storedData.notifications[0].recipientId, "doctor-1");
+    const patientState = await handleSupabaseApi(request(users[0], "GET", "state"));
+    const patientVisibleData = JSON.parse(patientState.body.toString("utf8")).data;
+    assert.equal(Object.hasOwn(patientVisibleData, "aftercareCases"), false);
+    assert.equal(Object.hasOwn(patientVisibleData, "aftercareMessages"), false);
+    const unauthorizedPhoto = await handleSupabaseApi(request(users[1], "GET", "aftercare/media/aftercare-photo-one"));
+    assert.equal(unauthorizedPhoto.status, 403);
+    const assignedPhoto = await handleSupabaseApi(request(users[2], "GET", "aftercare/media/aftercare-photo-one"));
+    assert.equal(assignedPhoto.status, 200);
+    assert.equal(assignedPhoto.headers["Cache-Control"], "private, no-store");
+
+    const unassignedSend = await handleSupabaseApi(request(users[0], "POST", "aftercare/messages", {
+      patientId: "patient-1",
+      doctorId: "doctor-2",
+      id: "msg-forged-pair",
+      text: "This must not be delivered."
+    }));
+    assert.equal(unassignedSend.status, 403);
+    assert.equal(storedData.aftercareMessages.length, 1);
+
+    const doctorView = await handleSupabaseApi(request(users[2], "GET", "aftercare"));
+    const doctorAftercare = JSON.parse(doctorView.body.toString("utf8"));
+    assert.equal(doctorAftercare.messages.length, 1);
+    assert.equal(doctorAftercare.messages[0].text, "My incision is healing well.");
+    const otherDoctorView = await handleSupabaseApi(request(users[3], "GET", "aftercare"));
+    const otherDoctorAftercare = JSON.parse(otherDoctorView.body.toString("utf8"));
+    assert.equal(otherDoctorAftercare.messages.length, 0);
+    assert.equal(otherDoctorAftercare.cases[0].status, "Awaiting Aftercare");
+    assert.equal(otherDoctorAftercare.version, revision);
+
+    const unauthorizedCase = await handleSupabaseApi(request(users[3], "PATCH", "aftercare/case", {
+      patientId: "patient-1",
+      doctorId: "doctor-1",
+      status: "Under Monitoring"
+    }));
+    assert.equal(unauthorizedCase.status, 403);
+
+    const doctorReply = await handleSupabaseApi(request(users[2], "POST", "aftercare/messages", {
+      patientId: "patient-1",
+      doctorId: "doctor-1",
+      id: "msg-doctor-one",
+      text: "Please continue following your discharge plan."
+    }));
+    assert.equal(doctorReply.status, 201);
+    assert.equal(storedData.notifications.at(-1).recipientId, "patient-1");
+
+    const patientRead = await handleSupabaseApi(request(users[0], "PATCH", "aftercare/read", {
+      patientId: "patient-1",
+      doctorId: "doctor-1"
+    }));
+    const patientMessages = JSON.parse(patientRead.body.toString("utf8")).messages;
+    assert.ok(patientMessages.find((item) => item.id === "msg-doctor-one").readAt);
+
+    const doctorPlan = await handleSupabaseApi(request(users[2], "PATCH", "aftercare/case", {
+      patientId: "patient-1",
+      doctorId: "doctor-1",
+      status: "Follow-up Required",
+      instructions: "Contact the clinic if symptoms worsen.",
+      noteId: "note-doctor-one",
+      followUpNote: "Patient reports normal healing."
+    }));
+    assert.equal(doctorPlan.status, 200);
+    assert.equal(storedData.aftercareCases[0].status, "Follow-up Required");
+    assert.equal(storedData.aftercareCases[0].followUpNotes.length, 1);
+    const patientAftercare = await handleSupabaseApi(request(users[0], "GET", "aftercare"));
+    const patientCase = JSON.parse(patientAftercare.body.toString("utf8")).cases[0];
+    assert.equal(patientCase.instructions, "Contact the clinic if symptoms worsen.");
+    assert.equal(Object.hasOwn(patientCase, "followUpNotes"), false);
+  } finally {
+    global.fetch = savedFetch;
+    for (const [name, value] of Object.entries(env)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+});

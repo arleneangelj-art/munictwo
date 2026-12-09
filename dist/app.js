@@ -118,6 +118,9 @@
   let currentUser = serverAuthMode ? null : getSessionUser();
   let activeSection = "overview";
   let appointmentFilter = "all";
+  let aftercareCases = [];
+  let aftercareMessages = [];
+  let activeAftercarePair = null;
   let lastRenderedClinicOpen = null;
   let toastTimer;
 
@@ -226,6 +229,7 @@
       if (serverAuthMode && result.data) {
         render();
         await loadMediaBlobs();
+        await refreshAftercare();
         render();
         await syncOfflineChanges();
         return;
@@ -803,6 +807,10 @@
       ? `<div class="offline-status-banner" role="status"><div>${offlineConflict ? "Offline changes conflict with newer online data. Your changes remain saved on this device. " : "You are offline. Changes are saved on this device and will sync when reconnected. "}${offlineConflictMessage ? `<span class="offline-status-details">${esc(offlineConflictMessage)}</span>` : ""}${offlineConflict ? `<button type="button" class="text-link" data-action="download-offline">Download offline backup</button>` : ""}</div><button type="button" class="offline-status-close" data-action="dismiss-offline-banner" aria-label="Close offline notice">&times;</button></div>`
       : "";
     document.getElementById("app").innerHTML = `${banner}${currentUser ? renderPortal() : renderHome()}`;
+    if (currentUser && activeSection === "aftercare") {
+      const aftercareChat = document.getElementById("aftercare-chat");
+      if (aftercareChat) aftercareChat.scrollTop = aftercareChat.scrollHeight;
+    }
     lastRenderedClinicOpen = currentUser ? clinicIsOpen() : null;
     if (location.hash && !currentUser) {
       const target = document.querySelector(location.hash);
@@ -877,10 +885,10 @@
   }
 
   const navByRole = {
-    admin: [["overview", "Overview", "⌂"], ["appointments", "Appointments", "◷"], ["patients", "Patients", "♙"], ["doctors", "Doctors & specialties", "♧"], ["team", "Team & access", "♧"], ["services", "Treatments", "✧"], ["schedule", "Clinic schedule", "▦"], ["content", "Website & news", "▤"]],
-    doctor: [["overview", "Overview", "⌂"], ["appointments", "Appointments", "◷"], ["patients", "Patient records", "♙"], ["schedule", "Availability", "▦"], ["profile", "My profile", "○"]],
+    admin: [["overview", "Overview", "⌂"], ["appointments", "Appointments", "◷"], ["patients", "Patients", "♙"], ["aftercare", "Aftercare", "✉"], ["doctors", "Doctors & specialties", "♧"], ["team", "Team & access", "♧"], ["services", "Treatments", "✧"], ["schedule", "Clinic schedule", "▦"], ["content", "Website & news", "▤"]],
+    doctor: [["overview", "Overview", "⌂"], ["appointments", "Appointments", "◷"], ["patients", "Patient records", "♙"], ["aftercare", "Aftercare messages", "✉"], ["schedule", "Availability", "▦"], ["profile", "My profile", "○"]],
     secretary: [["overview", "Overview", "⌂"], ["appointments", "Appointments", "◷"], ["patients", "Patients", "♙"], ["schedule", "Daily schedule", "▦"], ["profile", "My profile", "○"]],
-    patient: [["overview", "My overview", "⌂"], ["appointments", "My appointments", "◷"], ["services", "Treatments", "✧"], ["doctors", "Our doctors", "♧"], ["profile", "My profile", "○"]]
+    patient: [["overview", "My overview", "⌂"], ["appointments", "My appointments", "◷"], ["aftercare", "Aftercare", "✉"], ["services", "Treatments", "✧"], ["doctors", "Our doctors", "♧"], ["profile", "My profile", "○"]]
   };
 
   function renderPortal() {
@@ -889,7 +897,7 @@
     const unreadCount = unreadNotifications().length;
     return `<div class="portal"><aside class="sidebar" id="sidebar">
         <a class="brand" href="#" data-action="navigate" data-section="overview"><span class="brand-name">MUNÉ<sup style="font:8px var(--sans);vertical-align:top;letter-spacing:0">®</sup></span><span class="brand-sub">FACIAL COSMETIC SURGERY</span></a>
-        <div class="side-label">Workspace</div><nav class="side-nav">${roleNav.map(([id, label, icon]) => `<button class="${activeSection === id ? "active" : ""}" data-action="navigate" data-section="${id}"><span class="side-icon">${icon}</span>${label}</button>`).join("")}</nav>
+        <div class="side-label">Workspace</div><nav class="side-nav">${roleNav.map(([id, label, icon]) => `<button class="${activeSection === id ? "active" : ""}" data-action="navigate" data-section="${id}"><span class="side-icon">${icon}</span>${label}${id === "aftercare" && unreadAftercareCount() ? `<span class="nav-unread-count">${unreadAftercareCount()}</span>` : ""}</button>`).join("")}</nav>
         <div class="sidebar-bottom"><div class="user-chip">${avatarMarkup(currentUser)}<div><strong>${esc(fullName(currentUser))}</strong><small>${esc(roleTitle(currentUser.role))}</small></div></div><button class="logout-button" data-action="logout">↗&nbsp; Sign out</button></div>
       </aside><div class="mobile-overlay" id="mobile-overlay" data-action="close-menu"></div>
       <div class="portal-main"><header class="topbar"><div class="topbar-left"><button class="icon-button menu-toggle" data-action="portal-menu" aria-label="Open menu">☰</button><h1>${esc(sectionTitle)}</h1><span class="topbar-date">${today.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</span></div><div class="topbar-right"><button class="icon-button notification ${unreadCount ? "has-notifications" : ""}" id="notification-button" data-action="notifications" aria-label="${unreadCount ? `${unreadCount} unread notifications` : "Notifications"}">♧</button>${avatarMarkup(currentUser)}</div></header>
@@ -937,6 +945,7 @@
     if (section === "overview") return renderOverview();
     if (section === "appointments") return renderAppointments();
     if (section === "patients") return renderPatients();
+    if (section === "aftercare") return renderAftercare();
     if (section === "team") return renderTeam();
     if (section === "services") return renderServices();
     if (section === "schedule") return renderSchedule();
@@ -944,6 +953,96 @@
     if (section === "doctors") return currentUser.role === "admin" ? renderDoctorsAdmin() : renderDoctorsPortal();
     if (section === "profile") return renderProfile();
     return renderOverview();
+  }
+
+  const aftercareStatusOptions = ["Awaiting Aftercare", "Under Monitoring", "Follow-up Required", "Recovery Completed"];
+  function aftercarePairs() {
+    const pairs = new Map();
+    for (const appointment of data.appointments) {
+      if (!appointment.doctorId || appointment.status === "cancelled") continue;
+      if (currentUser.role === "patient" && appointment.patientId !== currentUser.id) continue;
+      if (currentUser.role === "doctor" && appointment.doctorId !== currentUser.id) continue;
+      const patient = data.users.find((item) => item.id === appointment.patientId && item.role === "patient");
+      const doctor = data.users.find((item) => item.id === appointment.doctorId && item.role === "doctor");
+      if (!patient || !doctor) continue;
+      const key = `${appointment.patientId}::${appointment.doctorId}`;
+      const existing = pairs.get(key);
+      if (!existing || `${appointment.date}${appointment.time}` > `${existing.date}${existing.time}`) {
+        pairs.set(key, { patientId: appointment.patientId, doctorId: appointment.doctorId, date: appointment.date, time: appointment.time });
+      }
+    }
+    return [...pairs.values()];
+  }
+  function aftercarePairMessages(pair) {
+    return aftercareMessages.filter((item) => item.patientId === pair.patientId && item.doctorId === pair.doctorId)
+      .sort((a, b) => (a.createdAt || "").localeCompare(b.createdAt || ""));
+  }
+  function aftercareUnreadCount(pair) {
+    return aftercareMessages.filter((item) => item.senderId !== currentUser.id && !item.readAt
+      && (!pair || item.patientId === pair.patientId && item.doctorId === pair.doctorId)).length;
+  }
+  function unreadAftercareCount() {
+    return currentUser ? aftercareUnreadCount() : 0;
+  }
+  function aftercareTimestamp(value) {
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? "" : date.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  }
+  function renderAftercare() {
+    if (!["patient", "doctor", "admin"].includes(currentUser.role)) {
+      return `<div class="empty-state">Aftercare conversations are available to patients, their assigned doctors, and authorized administrators.</div>`;
+    }
+    const pairs = aftercarePairs().sort((a, b) => {
+      const unreadDifference = aftercareUnreadCount(b) - aftercareUnreadCount(a);
+      return unreadDifference || `${b.date}${b.time}`.localeCompare(`${a.date}${a.time}`);
+    });
+    const selected = pairs.find((item) => item.patientId === activeAftercarePair?.patientId && item.doctorId === activeAftercarePair?.doctorId)
+      || pairs[0];
+    if (selected) activeAftercarePair = { patientId: selected.patientId, doctorId: selected.doctorId };
+    const list = pairs.length ? pairs.map((pair) => {
+      const patient = data.users.find((item) => item.id === pair.patientId);
+      const doctor = data.users.find((item) => item.id === pair.doctorId);
+      const careCase = aftercareCases.find((item) => item.patientId === pair.patientId && item.doctorId === pair.doctorId);
+      const latest = aftercarePairMessages(pair).slice(-1)[0];
+      const unread = aftercareUnreadCount(pair);
+      const title = currentUser.role === "patient" ? doctor ? `Dr. ${fullName(doctor)}` : doctorName(pair.doctorId) : patient ? fullName(patient) : patientName(pair.patientId);
+      const secondary = currentUser.role === "patient" ? (doctor?.specialty || "Your assigned doctor") : doctor ? `Dr. ${fullName(doctor)}` : doctorName(pair.doctorId);
+      const isSelected = selected && selected.patientId === pair.patientId && selected.doctorId === pair.doctorId;
+      return `<button type="button" class="aftercare-contact ${isSelected ? "active" : ""}" data-action="select-aftercare" data-patient-id="${esc(pair.patientId)}" data-doctor-id="${esc(pair.doctorId)}"><span class="aftercare-contact-avatar">${esc(initials(currentUser.role === "patient" ? doctor || { firstName: "Dr", lastName: "MUNÉ" } : patient || { firstName: "M", lastName: "Patient" }))}</span><span class="aftercare-contact-copy"><strong>${esc(title)}</strong><small>${esc(latest ? latest.text || "Recovery photo" : secondary)}</small><small class="aftercare-contact-status">${esc(careCase?.status || "Awaiting Aftercare")}</small></span>${unread ? `<span class="nav-unread-count" aria-label="${unread} unread messages">${unread}</span>` : ""}</button>`;
+    }).join("") : `<div class="empty-state">${currentUser.role === "patient" ? "No doctor is assigned to an active appointment yet. Once the clinic assigns your doctor, your aftercare conversation will appear here." : "No assigned patients need aftercare monitoring yet."}</div>`;
+    const thread = selected ? renderAftercareConversation(selected) : `<div class="aftercare-empty-thread"><span class="eyebrow">MUNÉ® Aftercare</span><h3>Your recovery, supported.</h3><p>Select an assigned patient to review their conversation and aftercare plan.</p></div>`;
+    return `<div class="toolbar"><div><span class="eyebrow">${currentUser.role === "patient" ? "Your recovery" : "Patient recovery"}</span><h2>${currentUser.role === "doctor" ? "Aftercare messages" : "Aftercare"}</h2></div><div class="toolbar-actions"><span class="muted aftercare-privacy-note">Private care conversation</span></div></div><div class="aftercare-layout"><aside class="aftercare-list" aria-label="Aftercare conversations">${list}</aside><section class="aftercare-thread">${thread}</section></div>`;
+  }
+  function renderAftercareConversation(pair) {
+    const patient = data.users.find((item) => item.id === pair.patientId);
+    const doctor = data.users.find((item) => item.id === pair.doctorId);
+    const careCase = aftercareCases.find((item) => item.patientId === pair.patientId && item.doctorId === pair.doctorId)
+      || { status: "Awaiting Aftercare", instructions: "", followUpNotes: [] };
+    const isPatient = currentUser.role === "patient";
+    const title = isPatient ? doctor ? `Dr. ${fullName(doctor)}` : doctorName(pair.doctorId) : patient ? fullName(patient) : patientName(pair.patientId);
+    const messages = aftercarePairMessages(pair);
+    const chat = messages.length ? messages.map((message) => {
+      const own = message.senderId === currentUser.id;
+      const isDoctor = message.senderId === pair.doctorId;
+      const sender = own ? (isPatient ? "You" : "You") : isDoctor ? "Doctor" : "Patient";
+      const image = message.attachment
+        ? `<a class="aftercare-attachment-link" href="/api/aftercare/media/${encodeURIComponent(message.attachment.id)}" target="_blank" rel="noopener"><img src="/api/aftercare/media/${encodeURIComponent(message.attachment.id)}" alt="Recovery photo: ${esc(message.attachment.fileName)}" loading="lazy" /><span>${esc(message.attachment.fileName)}</span></a>`
+        : "";
+      return `<article class="aftercare-message ${own ? "own" : ""}"><div class="aftercare-bubble">${message.text ? `<p>${multiline(message.text)}</p>` : ""}${image}</div><div class="aftercare-message-meta"><span>${sender} · ${esc(aftercareTimestamp(message.createdAt))}</span>${own ? `<span>${message.readAt ? `Read · ${esc(aftercareTimestamp(message.readAt))}` : "Sent"}</span>` : ""}</div></article>`;
+    }).join("") : `<div class="empty-state">Start a private conversation about your recovery.</div>`;
+    const instructions = `<section class="aftercare-plan"><div><span class="eyebrow">Recovery plan</span><span class="status ${careCase.status === "Recovery Completed" ? "completed" : careCase.status === "Follow-up Required" ? "pending" : "confirmed"}">${esc(careCase.status)}</span></div>${careCase.instructions ? `<p>${multiline(careCase.instructions)}</p>` : `<p class="muted">${isPatient ? "Your doctor has not added instructions yet." : "Add recovery instructions and recommendations for this patient."}</p>`}</section>`;
+    const clinicalControls = !isPatient && (currentUser.role === "doctor" || currentUser.role === "admin")
+      ? `<section class="aftercare-clinical"><form class="aftercare-plan-form" data-form="aftercare-case" data-patient-id="${esc(pair.patientId)}" data-doctor-id="${esc(pair.doctorId)}"><label class="field">Aftercare status<select name="status">${aftercareStatusOptions.map((status) => `<option ${status === careCase.status ? "selected" : ""}>${status}</option>`).join("")}</select></label><label class="field">Recovery instructions<textarea name="instructions" maxlength="5000" placeholder="Share care instructions, reminders, and follow-up recommendations">${esc(careCase.instructions || "")}</textarea></label><button class="button button-outline button-sm" type="submit">Save recovery plan</button></form><form class="aftercare-note-form" data-form="aftercare-note" data-patient-id="${esc(pair.patientId)}" data-doctor-id="${esc(pair.doctorId)}"><label class="field">Clinical follow-up note<textarea name="followUpNote" required maxlength="3000" placeholder="Document an observation or follow-up action"></textarea></label><button class="button button-dark button-sm" type="submit">Add follow-up note</button></form>${careCase.followUpNotes?.length ? `<div class="aftercare-notes"><h4>Follow-up notes</h4>${careCase.followUpNotes.slice().reverse().map((note) => `<article><p>${multiline(note.text)}</p><small>${esc(aftercareTimestamp(note.createdAt))}</small></article>`).join("")}</div>` : ""}</section>`
+      : "";
+    const canMessage = serverAuthMode && !offlineMode && navigator.onLine;
+    const composer = !canMessage
+      ? `<p class="user-notice">Aftercare messaging requires an active internet connection. Previously loaded messages remain available in this session.</p>`
+      : currentUser.role === "patient"
+      ? `<form class="aftercare-composer" data-form="aftercare-message" data-patient-id="${esc(pair.patientId)}" data-doctor-id="${esc(pair.doctorId)}"><label class="sr-only" for="aftercare-message-text">Message your doctor</label><textarea id="aftercare-message-text" name="text" maxlength="5000" placeholder="Write a message to your doctor…" rows="2"></textarea><div class="aftercare-composer-actions"><label class="button button-outline button-sm">Add recovery photo<input type="file" name="attachment" data-aftercare-photo accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" /></label><small data-aftercare-file-name>JPG, PNG, or WEBP · Up to 3 MB</small><button class="button button-dark button-sm" type="submit">Send message&nbsp; →</button></div></form>`
+      : currentUser.role === "doctor"
+        ? `<form class="aftercare-composer" data-form="aftercare-message" data-patient-id="${esc(pair.patientId)}" data-doctor-id="${esc(pair.doctorId)}"><label class="sr-only" for="aftercare-message-text">Reply to patient</label><textarea id="aftercare-message-text" name="text" maxlength="5000" placeholder="Reply to ${esc(title)}…" rows="2"></textarea><div class="aftercare-composer-actions"><span class="muted">Recovery photos are shared by patients.</span><button class="button button-dark button-sm" type="submit">Send reply&nbsp; →</button></div></form>`
+        : `<p class="user-notice">Authorized administrator review · Messaging is read-only.</p>`;
+    return `<header class="aftercare-thread-header"><div><span class="eyebrow">${isPatient ? "Assigned doctor" : currentUser.role === "admin" ? "Authorized review" : "Assigned patient"}</span><h3>${esc(title)}</h3>${!isPatient && patient ? `<small>${esc(patient.email || "")}</small>` : ""}</div>${aftercareUnreadCount(pair) ? `<span class="status pending">${aftercareUnreadCount(pair)} unread</span>` : ""}</header>${instructions}<div class="aftercare-chat" id="aftercare-chat" aria-live="polite">${chat}</div>${composer}${clinicalControls}`;
   }
 
   function renderOverview() {
@@ -1338,12 +1437,83 @@
     const userId = currentUser.id;
     const result = await apiRequest("/api/notifications");
     if (!currentUser || currentUser.id !== userId || !Array.isArray(result.notifications)) return;
+    const knownIds = new Set((data.notifications || []).map((item) => item.id));
+    const newAftercare = result.notifications.find((item) => item.type === "aftercare-message" && !knownIds.has(item.id));
     data.notifications = result.notifications;
+    if (newAftercare) notify(newAftercare.title);
     const button = document.getElementById("notification-button");
     if (!button) return;
     const unreadCount = unreadNotifications().length;
     button.classList.toggle("has-notifications", unreadCount > 0);
     button.setAttribute("aria-label", unreadCount ? `${unreadCount} unread notifications` : "Notifications");
+  }
+
+  async function refreshAftercare() {
+    if (!currentUser || !["patient", "doctor", "admin"].includes(currentUser.role)
+      || !serverAuthMode || offlineMode || !navigator.onLine) return;
+    const userId = currentUser.id;
+    const result = await apiRequest("/api/aftercare");
+    if (!currentUser || currentUser.id !== userId) return;
+    const previous = JSON.stringify([aftercareCases, aftercareMessages]);
+    aftercareCases = Array.isArray(result.cases) ? result.cases : [];
+    aftercareMessages = Array.isArray(result.messages) ? result.messages : [];
+    if (Number.isInteger(result.version)) {
+      databaseVersion = result.version;
+      cacheOnlineState();
+    }
+    const changed = previous !== JSON.stringify([aftercareCases, aftercareMessages]);
+    if (changed && activeSection === "aftercare") {
+      const focusedComposer = document.activeElement?.closest(".aftercare-composer, .aftercare-clinical");
+      if (!focusedComposer) render();
+    }
+    const unread = unreadAftercareCount();
+    const navButton = document.querySelector('.side-nav [data-section="aftercare"]');
+    if (navButton) {
+      const badge = navButton.querySelector(".nav-unread-count");
+      if (unread && badge) badge.textContent = String(unread);
+      else if (unread) navButton.insertAdjacentHTML("beforeend", `<span class="nav-unread-count">${unread}</span>`);
+      else badge?.remove();
+    }
+  }
+
+  async function markAftercareConversationRead(pair) {
+    if (!serverAuthMode || offlineMode || !navigator.onLine) return;
+    const result = await apiRequest("/api/aftercare/read", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(pair)
+    });
+    aftercareCases = Array.isArray(result.cases) ? result.cases : aftercareCases;
+    aftercareMessages = Array.isArray(result.messages) ? result.messages : aftercareMessages;
+    if (Number.isInteger(result.version)) {
+      databaseVersion = result.version;
+      cacheOnlineState();
+    }
+  }
+
+  async function openAftercareConversation(patientId, doctorId) {
+    const pair = { patientId, doctorId };
+    activeAftercarePair = pair;
+    await markAftercareConversationRead(pair);
+    activeSection = "aftercare";
+    render();
+  }
+
+  async function aftercareMediaRequest(id, method, pair, file, contentType) {
+    const response = await fetch(`/api/aftercare/media/${encodeURIComponent(id)}`, {
+      method,
+      credentials: "same-origin",
+      headers: {
+        "x-aftercare-patient": pair.patientId,
+        "x-aftercare-doctor": pair.doctorId,
+        ...(file ? { "Content-Type": contentType || file.type } : {})
+      },
+      body: file || undefined
+    });
+    if (!response.ok) {
+      const result = await response.json().catch(() => ({}));
+      throw Object.assign(new Error(result.error || `Photo request failed (${response.status}).`), { status: response.status });
+    }
   }
 
   function showPatientModal() {
@@ -1426,6 +1596,68 @@
   async function handleForm(form) {
     const values = readForm(form);
     const type = form.dataset.form;
+    if (type === "aftercare-message" || type === "aftercare-case" || type === "aftercare-note") {
+      if (!serverAuthMode || offlineMode || !navigator.onLine) {
+        throw new Error("Aftercare messages and recovery photos need an active connection and are not available offline.");
+      }
+      const pair = { patientId: form.dataset.patientId, doctorId: form.dataset.doctorId };
+      if (type === "aftercare-case" || type === "aftercare-note") {
+        const update = type === "aftercare-note"
+          ? { ...pair, noteId: form.dataset.noteId || (form.dataset.noteId = uniqueId("note")), followUpNote: values.followUpNote }
+          : { ...pair, status: values.status, instructions: values.instructions };
+        const result = await apiRequest("/api/aftercare/case", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(update)
+        });
+        aftercareCases = result.cases || aftercareCases;
+        aftercareMessages = result.messages || aftercareMessages;
+        if (Number.isInteger(result.version)) {
+          databaseVersion = result.version;
+          cacheOnlineState();
+        }
+        render();
+        return notify(type === "aftercare-note" ? "Follow-up note saved." : "Aftercare plan updated.");
+      }
+      const text = String(values.text || "").trim();
+      const file = values.attachment && values.attachment.name ? values.attachment : null;
+      if (!text && !file) throw new Error("Write a message or attach a recovery photo.");
+      let attachment = null;
+      if (file) {
+        const extension = file.name.slice(file.name.lastIndexOf(".")).toLowerCase();
+        const mimeType = IMAGE_TYPES[extension];
+        if (!mimeType || file.type && file.type !== mimeType) throw new Error("Use a JPG, JPEG, PNG, or WEBP recovery photo.");
+        if (file.size > MAX_IMAGE_SIZE) throw new Error("Choose an image smaller than 3 MB.");
+        attachment = { id: `aftercare-${uniqueId("photo")}`, fileName: file.name, mimeType };
+        await aftercareMediaRequest(attachment.id, "PUT", pair, file, mimeType);
+      }
+      try {
+        const result = await apiRequest("/api/aftercare/messages", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...pair, id: uniqueId("msg"), text, attachment })
+        });
+        aftercareCases = result.cases || aftercareCases;
+        aftercareMessages = result.messages || aftercareMessages;
+        if (Number.isInteger(result.version)) {
+          databaseVersion = result.version;
+          cacheOnlineState();
+        }
+      } catch (error) {
+        if (attachment) {
+          try {
+            await aftercareMediaRequest(attachment.id, "DELETE", pair);
+          } catch (cleanupError) {
+            console.error("Unable to remove an unshared recovery photo.", cleanupError);
+          }
+        }
+        throw error;
+      }
+      form.reset();
+      render();
+      document.getElementById("aftercare-chat")?.scrollTo({ top: document.getElementById("aftercare-chat").scrollHeight });
+      return notify("Aftercare message sent.");
+    }
     if (type === "contact") {
       if (serverAuthMode) {
         const contact = { ...values, id: `enquiry-${uniqueId("offline")}` };
@@ -1464,9 +1696,12 @@
         applyServerState(result);
         offlineMode = false;
         activeSection = "overview";
+        aftercareCases = [];
+        aftercareMessages = [];
         cacheOnlineState();
         render();
         await loadMediaBlobs();
+        await refreshAftercare();
         render();
         await syncOfflineChanges();
         return notify(`Welcome back, ${currentUser.firstName}.`);
@@ -1500,9 +1735,12 @@
         applyServerState(result);
         offlineMode = false;
         activeSection = "overview";
+        aftercareCases = [];
+        aftercareMessages = [];
         cacheOnlineState();
         render();
         await loadMediaBlobs();
+        await refreshAftercare();
         render();
         await syncOfflineChanges();
         return notify(`Welcome to MUNÉ, ${currentUser.firstName}.`);
@@ -2011,13 +2249,26 @@
       if (serverAuthMode && !offlineMode) await apiRequest("/api/auth/logout", { method: "POST" });
       localStorage.removeItem(SESSION_KEY);
       currentUser = null;
+      aftercareCases = [];
+      aftercareMessages = [];
+      activeAftercarePair = null;
       if (serverAuthMode) cacheOnlineState();
       activeSection = "overview";
       render();
       notify("You’ve signed out.");
     } else if (action === "navigate") {
+      if (button.dataset.section === "aftercare") {
+        await refreshAftercare();
+        const pair = aftercarePairs()[0];
+        if (pair) {
+          await openAftercareConversation(pair.patientId, pair.doctorId);
+          return;
+        }
+      }
       activeSection = button.dataset.section;
       render();
+    } else if (action === "select-aftercare") {
+      await openAftercareConversation(button.dataset.patientId, button.dataset.doctorId);
     } else if (action === "book") {
       if (!currentUser) return showAuth("register");
       showBookModal();
@@ -2136,6 +2387,9 @@
     refreshNotifications().catch((error) => {
       if (!isTemporaryNetworkError(error)) console.error("Unable to refresh notifications.", error);
     });
+    refreshAftercare().catch((error) => {
+      if (!isTemporaryNetworkError(error)) console.error("Unable to refresh aftercare conversations.", error);
+    });
   }, 30000);
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Enter" || event.isComposing || !(event.target instanceof HTMLInputElement)) return;
@@ -2167,6 +2421,23 @@
     });
   });
   document.addEventListener("change", (event) => {
+    const aftercareInput = event.target.closest("[data-aftercare-photo]");
+    if (aftercareInput && aftercareInput.files && aftercareInput.files[0]) {
+      const file = aftercareInput.files[0];
+      const extension = file.name.slice(file.name.lastIndexOf(".")).toLowerCase();
+      const mimeType = IMAGE_TYPES[extension];
+      if (!mimeType || file.type && file.type !== mimeType) {
+        aftercareInput.value = "";
+        return notify("Use a JPG, JPEG, PNG, or WEBP recovery photo.");
+      }
+      if (file.size > MAX_IMAGE_SIZE) {
+        aftercareInput.value = "";
+        return notify("Choose an image smaller than 3 MB.");
+      }
+      const fileName = aftercareInput.closest("form")?.querySelector("[data-aftercare-file-name]");
+      if (fileName) fileName.textContent = `${file.name} · ${(file.size / 1024 / 1024).toFixed(1)} MB`;
+      return;
+    }
     const profileInput = event.target.closest("[data-profile-photo]");
     if (profileInput && profileInput.files && profileInput.files[0]) {
       const file = profileInput.files[0];
