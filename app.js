@@ -1125,26 +1125,24 @@
     const canPatient = currentUser.role === "patient";
     const renderActions = (item) => {
       const doctorCanManage = canDoctor && item.doctorId === currentUser.id;
-      const assignDoctor = canManage && !item.doctorId && item.status !== "cancelled"
-        ? `<button class="text-link" data-action="assign-doctor" data-id="${esc(item.id)}">Assign doctor</button>`
-        : "";
+      const actions = [];
+      if (canManage && !item.doctorId && item.status !== "cancelled") {
+        actions.push(`<button type="button" data-action="assign-doctor" data-id="${esc(item.id)}">Assign doctor</button>`);
+      }
       if (item.status === "pending" && (canManage || doctorCanManage)) {
-        return `${assignDoctor}<button class="button button-outline button-sm" data-action="status" data-id="${item.id}" data-status="confirmed">Confirm</button><button class="text-link" data-action="status" data-id="${item.id}" data-status="cancelled">Cancel</button>`;
+        actions.push(`<button type="button" data-action="status" data-id="${esc(item.id)}" data-status="confirmed">Confirm</button>`);
+        actions.push(`<button type="button" data-action="status" data-id="${esc(item.id)}" data-status="cancelled">Cancel</button>`);
+      } else if (item.status === "confirmed" && (canManage || doctorCanManage)) {
+        actions.push(`<button type="button" data-action="status" data-id="${esc(item.id)}" data-status="completed">Complete</button>`);
+        actions.push(`<button type="button" data-action="status" data-id="${esc(item.id)}" data-status="cancelled">Cancel</button>`);
+      } else if (item.status === "cancelled" && (canManage || canPatient)) {
+        actions.push(`<button type="button" data-action="reschedule" data-id="${esc(item.id)}">Reschedule</button>`);
+      } else if (canPatient && (item.status === "pending" || item.status === "confirmed")) {
+        actions.push(`<button type="button" data-action="status" data-id="${esc(item.id)}" data-status="cancelled">Cancel</button>`);
       }
-      if (item.status === "confirmed" && (canManage || doctorCanManage)) {
-        return `${assignDoctor}<button class="button button-outline button-sm" data-action="status" data-id="${item.id}" data-status="completed">Complete</button><button class="text-link" data-action="status" data-id="${item.id}" data-status="cancelled">Cancel</button>`;
-      }
-      if (item.status === "cancelled" && canManage) {
-        return `<button class="text-link" data-action="reschedule" data-id="${item.id}">Reschedule</button>`;
-      }
-      if (item.status === "completed") return assignDoctor || `<span class="muted">—</span>`;
-      if (canPatient && (item.status === "pending" || item.status === "confirmed")) {
-        return `<button class="text-link" data-action="status" data-id="${item.id}" data-status="cancelled">Cancel</button>`;
-      }
-      if (canPatient && item.status === "cancelled") {
-        return `<button class="text-link" data-action="reschedule" data-id="${item.id}">Reschedule</button>`;
-      }
-      return "";
+      if (!actions.length) return `<span class="muted">—</span>`;
+      const menuId = `appointment-actions-${esc(item.id)}`;
+      return `<div class="action-menu"><button type="button" class="action-menu-trigger" data-action="toggle-action-menu" aria-expanded="false" aria-controls="${menuId}">Actions <span aria-hidden="true">⌄</span></button><div class="action-menu-list" id="${menuId}" aria-label="Appointment actions">${actions.join("")}</div></div>`;
     };
     return `<div class="toolbar"><div><span class="eyebrow">${currentUser.role === "patient" ? "Your care" : "Clinic management"}</span><h2>${currentUser.role === "patient" ? "Your appointments" : "Appointment schedule"}</h2></div><div class="toolbar-actions">${currentUser.role === "patient" ? "" : `<input class="search-input" data-search="appointments" placeholder="Search patient or service…" aria-label="Search appointments" />`}${currentUser.role !== "doctor" ? `<button class="button button-gold button-sm" data-action="book">＋&nbsp; New appointment</button>` : ""}</div></div>
       <div class="filter-tabs">${["all", "pending", "confirmed", "completed", "cancelled"].map((item) => `<button class="${appointmentFilter === item ? "active" : ""}" data-action="filter-appointments" data-filter="${item}">${item === "all" ? "All appointments" : item[0].toUpperCase() + item.slice(1)}</button>`).join("")}</div>
@@ -2240,6 +2238,11 @@
 
   async function handleAction(button) {
     const action = button.dataset.action;
+    const actionMenu = button.closest(".action-menu");
+    if (actionMenu && action !== "toggle-action-menu") {
+      actionMenu.classList.remove("open");
+      actionMenu.querySelector(".action-menu-trigger")?.setAttribute("aria-expanded", "false");
+    }
     if (action === "dismiss-toast") {
       clearTimeout(toastTimer);
       document.getElementById("toast")?.classList.remove("show");
@@ -2292,7 +2295,12 @@
     button.setAttribute("aria-pressed", String(showPassword));
     button.setAttribute("aria-label", showPassword ? "Hide password" : "Show password");
     }
-    else if (action === "menu") document.getElementById("site-nav")?.classList.toggle("open");
+    else if (action === "toggle-action-menu") {
+      if (!actionMenu) return;
+      const willOpen = !actionMenu.classList.contains("open");
+      actionMenu.classList.toggle("open", willOpen);
+      button.setAttribute("aria-expanded", String(willOpen));
+    } else if (action === "menu") document.getElementById("site-nav")?.classList.toggle("open");
     else if (action === "portal-menu") {
       document.getElementById("sidebar")?.classList.toggle("open");
       document.getElementById("mobile-overlay")?.classList.toggle("show");
@@ -2413,6 +2421,12 @@
   }
 
   document.addEventListener("click", (event) => {
+    document.querySelectorAll(".action-menu.open").forEach((menu) => {
+      if (!menu.contains(event.target)) {
+        menu.classList.remove("open");
+        menu.querySelector(".action-menu-trigger")?.setAttribute("aria-expanded", "false");
+      }
+    });
     const button = event.target.closest("[data-action]");
     if (button) {
       event.preventDefault();
