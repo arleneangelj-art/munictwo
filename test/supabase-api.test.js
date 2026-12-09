@@ -585,13 +585,15 @@ test("aftercare conversations enforce assigned pairs, persist messages, read rec
     { id: "patient-2", firstName: "Sam", lastName: "Two", email: "pat2@example.com", role: "patient", active: true, passwordHash },
     { id: "doctor-1", firstName: "Alex", lastName: "One", email: "doc1@example.com", role: "doctor", active: true, passwordHash },
     { id: "doctor-2", firstName: "Lee", lastName: "Two", email: "doc2@example.com", role: "doctor", active: true, passwordHash },
-    { id: "admin-1", firstName: "Clinic", lastName: "Admin", email: "admin@example.com", role: "admin", active: true, passwordHash }
+    { id: "admin-1", firstName: "Clinic", lastName: "Admin", email: "admin@example.com", role: "admin", active: true, passwordHash },
+    { id: "patient-3", firstName: "Taylor", lastName: "Three", email: "pat3@example.com", role: "patient", active: true, passwordHash }
   ];
   let storedData = {
     users,
     appointments: [
       { id: "appt-1", patientId: "patient-1", doctorId: "doctor-1", status: "completed" },
-      { id: "appt-2", patientId: "patient-2", doctorId: "doctor-2", status: "completed" }
+      { id: "appt-2", patientId: "patient-2", doctorId: "doctor-2", status: "completed" },
+      { id: "appt-3", patientId: "patient-3", doctorId: "", status: "completed" }
     ],
     services: [],
     photos: [],
@@ -688,10 +690,24 @@ test("aftercare conversations enforce assigned pairs, persist messages, read rec
     assert.equal(unassignedSend.status, 403);
     assert.equal(storedData.aftercareMessages.length, 1);
 
+    const deniedAssignment = await handleSupabaseApi(request(users[0], "PATCH", "appointments/appt-3/doctor", {
+      doctorId: "doctor-1"
+    }));
+    assert.equal(deniedAssignment.status, 403);
+    assert.equal(storedData.appointments.find((item) => item.id === "appt-3").doctorId, "");
+
+    const doctorAssignment = await handleSupabaseApi(request(users[4], "PATCH", "appointments/appt-3/doctor", {
+      doctorId: "doctor-1"
+    }));
+    assert.equal(doctorAssignment.status, 200);
+    assert.equal(storedData.appointments.find((item) => item.id === "appt-3").doctorId, "doctor-1");
+    assert.ok(storedData.notifications.some((item) => item.recipientId === "doctor-1" && item.type === "aftercare-assigned"));
+
     const doctorView = await handleSupabaseApi(request(users[2], "GET", "aftercare"));
     const doctorAftercare = JSON.parse(doctorView.body.toString("utf8"));
     assert.equal(doctorAftercare.messages.length, 1);
     assert.equal(doctorAftercare.messages[0].text, "My incision is healing well.");
+    assert.ok(doctorAftercare.pairs.some((pair) => pair.patientId === "patient-3"));
     const otherDoctorView = await handleSupabaseApi(request(users[3], "GET", "aftercare"));
     const otherDoctorAftercare = JSON.parse(otherDoctorView.body.toString("utf8"));
     assert.equal(otherDoctorAftercare.messages.length, 0);

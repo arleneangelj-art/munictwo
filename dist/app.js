@@ -118,6 +118,7 @@
   let currentUser = serverAuthMode ? null : getSessionUser();
   let activeSection = "overview";
   let appointmentFilter = "all";
+  let aftercareAssignments = null;
   let aftercareCases = [];
   let aftercareMessages = [];
   let activeAftercarePair = null;
@@ -777,7 +778,7 @@
     return new Date(2000, 0, 1, hour || 0, minute || 0).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   };
   const serviceName = (id) => data.services.find((service) => service.id === id)?.name || "Consultation";
-  const doctorName = (id) => fullName(data.users.find((user) => user.id === id)) || "To be assigned";
+  const doctorName = (id) => id ? fullName(data.users.find((user) => user.id === id)) : "No doctor assigned";
   const patientName = (id) => fullName(data.users.find((user) => user.id === id)) || "Patient";
   const esc = escapeHtml;
   function normalizeTreatmentOffers(offers) {
@@ -885,7 +886,7 @@
   }
 
   const navByRole = {
-    admin: [["overview", "Overview", "⌂"], ["appointments", "Appointments", "◷"], ["patients", "Patients", "♙"], ["aftercare", "Aftercare", "✉"], ["doctors", "Doctors & specialties", "♧"], ["team", "Team & access", "♧"], ["services", "Treatments", "✧"], ["schedule", "Clinic schedule", "▦"], ["content", "Website & news", "▤"]],
+    admin: [["overview", "Overview", "⌂"], ["appointments", "Appointments", "◷"], ["patients", "Patients", "♙"], ["doctors", "Doctors & specialties", "♧"], ["team", "Team & access", "♧"], ["services", "Treatments", "✧"], ["schedule", "Clinic schedule", "▦"], ["content", "Website & news", "▤"]],
     doctor: [["overview", "Overview", "⌂"], ["appointments", "Appointments", "◷"], ["patients", "Patient records", "♙"], ["aftercare", "Aftercare messages", "✉"], ["schedule", "Availability", "▦"], ["profile", "My profile", "○"]],
     secretary: [["overview", "Overview", "⌂"], ["appointments", "Appointments", "◷"], ["patients", "Patients", "♙"], ["schedule", "Daily schedule", "▦"], ["profile", "My profile", "○"]],
     patient: [["overview", "My overview", "⌂"], ["appointments", "My appointments", "◷"], ["aftercare", "Aftercare", "✉"], ["services", "Treatments", "✧"], ["doctors", "Our doctors", "♧"], ["profile", "My profile", "○"]]
@@ -957,6 +958,7 @@
 
   const aftercareStatusOptions = ["Awaiting Aftercare", "Under Monitoring", "Follow-up Required", "Recovery Completed"];
   function aftercarePairs() {
+    if (Array.isArray(aftercareAssignments)) return aftercareAssignments;
     const pairs = new Map();
     for (const appointment of data.appointments) {
       if (!appointment.doctorId || appointment.status === "cancelled") continue;
@@ -968,7 +970,14 @@
       const key = `${appointment.patientId}::${appointment.doctorId}`;
       const existing = pairs.get(key);
       if (!existing || `${appointment.date}${appointment.time}` > `${existing.date}${existing.time}`) {
-        pairs.set(key, { patientId: appointment.patientId, doctorId: appointment.doctorId, date: appointment.date, time: appointment.time });
+        pairs.set(key, {
+          patientId: appointment.patientId,
+          doctorId: appointment.doctorId,
+          date: appointment.date,
+          time: appointment.time,
+          patient,
+          doctor
+        });
       }
     }
     return [...pairs.values()];
@@ -1000,8 +1009,8 @@
       || pairs[0];
     if (selected) activeAftercarePair = { patientId: selected.patientId, doctorId: selected.doctorId };
     const list = pairs.length ? pairs.map((pair) => {
-      const patient = data.users.find((item) => item.id === pair.patientId);
-      const doctor = data.users.find((item) => item.id === pair.doctorId);
+      const patient = pair.patient || data.users.find((item) => item.id === pair.patientId);
+      const doctor = pair.doctor || data.users.find((item) => item.id === pair.doctorId);
       const careCase = aftercareCases.find((item) => item.patientId === pair.patientId && item.doctorId === pair.doctorId);
       const latest = aftercarePairMessages(pair).slice(-1)[0];
       const unread = aftercareUnreadCount(pair);
@@ -1009,13 +1018,13 @@
       const secondary = currentUser.role === "patient" ? (doctor?.specialty || "Your assigned doctor") : doctor ? `Dr. ${fullName(doctor)}` : doctorName(pair.doctorId);
       const isSelected = selected && selected.patientId === pair.patientId && selected.doctorId === pair.doctorId;
       return `<button type="button" class="aftercare-contact ${isSelected ? "active" : ""}" data-action="select-aftercare" data-patient-id="${esc(pair.patientId)}" data-doctor-id="${esc(pair.doctorId)}"><span class="aftercare-contact-avatar">${esc(initials(currentUser.role === "patient" ? doctor || { firstName: "Dr", lastName: "MUNÉ" } : patient || { firstName: "M", lastName: "Patient" }))}</span><span class="aftercare-contact-copy"><strong>${esc(title)}</strong><small>${esc(latest ? latest.text || "Recovery photo" : secondary)}</small><small class="aftercare-contact-status">${esc(careCase?.status || "Awaiting Aftercare")}</small></span>${unread ? `<span class="nav-unread-count" aria-label="${unread} unread messages">${unread}</span>` : ""}</button>`;
-    }).join("") : `<div class="empty-state">${currentUser.role === "patient" ? "No doctor is assigned to an active appointment yet. Once the clinic assigns your doctor, your aftercare conversation will appear here." : "No assigned patients need aftercare monitoring yet."}</div>`;
+    }).join("") : `<div class="empty-state">${currentUser.role === "patient" ? "No doctor is assigned to an active appointment yet. Once the clinic assigns your doctor, your aftercare conversation will appear here." : currentUser.role === "doctor" ? "No patients are assigned to your aftercare list yet. Ask the clinic administrator or secretary to assign you to a patient’s appointment." : "No assigned patients need aftercare monitoring yet."}</div>`;
     const thread = selected ? renderAftercareConversation(selected) : `<div class="aftercare-empty-thread"><span class="eyebrow">MUNÉ® Aftercare</span><h3>Your recovery, supported.</h3><p>Select an assigned patient to review their conversation and aftercare plan.</p></div>`;
     return `<div class="toolbar"><div><span class="eyebrow">${currentUser.role === "patient" ? "Your recovery" : "Patient recovery"}</span><h2>${currentUser.role === "doctor" ? "Aftercare messages" : "Aftercare"}</h2></div><div class="toolbar-actions"><span class="muted aftercare-privacy-note">Private care conversation</span></div></div><div class="aftercare-layout"><aside class="aftercare-list" aria-label="Aftercare conversations">${list}</aside><section class="aftercare-thread">${thread}</section></div>`;
   }
   function renderAftercareConversation(pair) {
-    const patient = data.users.find((item) => item.id === pair.patientId);
-    const doctor = data.users.find((item) => item.id === pair.doctorId);
+    const patient = pair.patient || data.users.find((item) => item.id === pair.patientId);
+    const doctor = pair.doctor || data.users.find((item) => item.id === pair.doctorId);
     const careCase = aftercareCases.find((item) => item.patientId === pair.patientId && item.doctorId === pair.doctorId)
       || { status: "Awaiting Aftercare", instructions: "", followUpNotes: [] };
     const isPatient = currentUser.role === "patient";
@@ -1116,16 +1125,19 @@
     const canPatient = currentUser.role === "patient";
     const renderActions = (item) => {
       const doctorCanManage = canDoctor && item.doctorId === currentUser.id;
+      const assignDoctor = canManage && !item.doctorId && item.status !== "cancelled"
+        ? `<button class="text-link" data-action="assign-doctor" data-id="${esc(item.id)}">Assign doctor</button>`
+        : "";
       if (item.status === "pending" && (canManage || doctorCanManage)) {
-        return `<button class="button button-outline button-sm" data-action="status" data-id="${item.id}" data-status="confirmed">Confirm</button><button class="text-link" data-action="status" data-id="${item.id}" data-status="cancelled">Cancel</button>`;
+        return `${assignDoctor}<button class="button button-outline button-sm" data-action="status" data-id="${item.id}" data-status="confirmed">Confirm</button><button class="text-link" data-action="status" data-id="${item.id}" data-status="cancelled">Cancel</button>`;
       }
       if (item.status === "confirmed" && (canManage || doctorCanManage)) {
-        return `<button class="button button-outline button-sm" data-action="status" data-id="${item.id}" data-status="completed">Complete</button><button class="text-link" data-action="status" data-id="${item.id}" data-status="cancelled">Cancel</button>`;
+        return `${assignDoctor}<button class="button button-outline button-sm" data-action="status" data-id="${item.id}" data-status="completed">Complete</button><button class="text-link" data-action="status" data-id="${item.id}" data-status="cancelled">Cancel</button>`;
       }
       if (item.status === "cancelled" && canManage) {
         return `<button class="text-link" data-action="reschedule" data-id="${item.id}">Reschedule</button>`;
       }
-      if (item.status === "completed") return `<span class="muted">—</span>`;
+      if (item.status === "completed") return assignDoctor || `<span class="muted">—</span>`;
       if (canPatient && (item.status === "pending" || item.status === "confirmed")) {
         return `<button class="text-link" data-action="status" data-id="${item.id}" data-status="cancelled">Cancel</button>`;
       }
@@ -1454,14 +1466,15 @@
     const userId = currentUser.id;
     const result = await apiRequest("/api/aftercare");
     if (!currentUser || currentUser.id !== userId) return;
-    const previous = JSON.stringify([aftercareCases, aftercareMessages]);
+    const previous = JSON.stringify([aftercareAssignments, aftercareCases, aftercareMessages]);
+    aftercareAssignments = Array.isArray(result.pairs) ? result.pairs : aftercareAssignments;
     aftercareCases = Array.isArray(result.cases) ? result.cases : [];
     aftercareMessages = Array.isArray(result.messages) ? result.messages : [];
     if (Number.isInteger(result.version)) {
       databaseVersion = result.version;
       cacheOnlineState();
     }
-    const changed = previous !== JSON.stringify([aftercareCases, aftercareMessages]);
+    const changed = previous !== JSON.stringify([aftercareAssignments, aftercareCases, aftercareMessages]);
     if (changed && activeSection === "aftercare") {
       const focusedComposer = document.activeElement?.closest(".aftercare-composer, .aftercare-clinical");
       if (!focusedComposer) render();
@@ -1477,7 +1490,7 @@
   }
 
   async function markAftercareConversationRead(pair) {
-    if (!serverAuthMode || offlineMode || !navigator.onLine) return;
+    if (!serverAuthMode || !["patient", "doctor"].includes(currentUser.role) || offlineMode || !navigator.onLine) return;
     const result = await apiRequest("/api/aftercare/read", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -1485,6 +1498,7 @@
     });
     aftercareCases = Array.isArray(result.cases) ? result.cases : aftercareCases;
     aftercareMessages = Array.isArray(result.messages) ? result.messages : aftercareMessages;
+    aftercareAssignments = Array.isArray(result.pairs) ? result.pairs : aftercareAssignments;
     if (Number.isInteger(result.version)) {
       databaseVersion = result.version;
       cacheOnlineState();
@@ -1576,6 +1590,14 @@
     modal("Reschedule appointment", `<form class="form-stack" data-form="reschedule" data-id="${id}"><div class="user-notice">Appointment for ${esc(patientName(item.patientId))} · ${esc(serviceName(item.serviceId))}</div><div class="form-row"><label class="field">New date<input type="date" name="date" required min="${dateInput(0)}" value="${esc(item.date)}" /></label><label class="field">New time<select name="time" required>${["09:00", "09:30", "10:00", "10:30", "11:00", "11:30", "13:00", "13:30", "14:00", "14:30", "15:00", "15:30", "16:00"].map((time) => `<option value="${time}" ${time === item.time ? "selected" : ""}>${appointmentTime(time)}</option>`).join("")}</select></label></div><div class="modal-footer"><button class="button button-dark" type="submit">Save new time</button></div></form>`);
   }
 
+  function showAppointmentDoctorModal(id) {
+    const appointment = data.appointments.find((item) => item.id === id);
+    if (!appointment) return notify("Appointment not found.");
+    const doctors = data.users.filter((item) => item.role === "doctor" && item.active !== false);
+    if (!doctors.length) return notify("Create an active doctor account before assigning aftercare.");
+    modal("Assign an aftercare doctor", `<form class="form-stack" data-form="appointment-doctor" data-id="${esc(id)}"><div class="user-notice">Assigning ${esc(fullName(data.users.find((item) => item.id === appointment.patientId)))} to a doctor will give that doctor access to this patient’s aftercare conversation.</div><label class="field">Doctor<select name="doctorId" required>${doctors.map((doctor) => `<option value="${esc(doctor.id)}">${esc(fullName(doctor))}${doctor.specialty ? ` · ${esc(doctor.specialty)}` : ""}</option>`).join("")}</select></label><div class="modal-footer"><button class="button button-dark" type="submit">Assign doctor</button></div></form>`);
+  }
+
   function showPatientRecord(id) {
     const patient = data.users.find((user) => user.id === id && user.role === "patient");
     if (!patient) return notify("Patient record not found.");
@@ -1610,6 +1632,7 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(update)
         });
+        aftercareAssignments = Array.isArray(result.pairs) ? result.pairs : aftercareAssignments;
         aftercareCases = result.cases || aftercareCases;
         aftercareMessages = result.messages || aftercareMessages;
         if (Number.isInteger(result.version)) {
@@ -1637,6 +1660,7 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ ...pair, id: uniqueId("msg"), text, attachment })
         });
+        aftercareAssignments = Array.isArray(result.pairs) ? result.pairs : aftercareAssignments;
         aftercareCases = result.cases || aftercareCases;
         aftercareMessages = result.messages || aftercareMessages;
         if (Number.isInteger(result.version)) {
@@ -1696,6 +1720,7 @@
         applyServerState(result);
         offlineMode = false;
         activeSection = "overview";
+        aftercareAssignments = null;
         aftercareCases = [];
         aftercareMessages = [];
         cacheOnlineState();
@@ -1735,6 +1760,7 @@
         applyServerState(result);
         offlineMode = false;
         activeSection = "overview";
+        aftercareAssignments = null;
         aftercareCases = [];
         aftercareMessages = [];
         cacheOnlineState();
@@ -1860,6 +1886,34 @@
       form.closest(".modal-backdrop")?.remove();
       render();
       return notify("Appointment request sent to the clinic.");
+    }
+    if (type === "appointment-doctor") {
+      if (!["admin", "secretary"].includes(currentUser.role)) return notify("Only clinic staff can assign a doctor.");
+      const appointment = data.appointments.find((item) => item.id === form.dataset.id);
+      const doctor = data.users.find((item) => item.id === values.doctorId && item.role === "doctor" && item.active !== false);
+      if (!appointment || appointment.status === "cancelled") return notify("Reschedule the appointment before assigning a doctor.");
+      if (!doctor) return notify("Choose an active doctor.");
+      if (appointment.doctorId && appointment.doctorId !== doctor.id) return notify("This appointment already has an assigned doctor.");
+      if (serverAuthMode) {
+        const result = await apiRequest(`/api/appointments/${encodeURIComponent(appointment.id)}/doctor`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ doctorId: doctor.id })
+        });
+        applyServerState(result);
+        cacheOnlineState();
+      } else {
+        appointment.doctorId = doctor.id;
+        try {
+          await saveData();
+        } catch (error) {
+          appointment.doctorId = "";
+          throw error;
+        }
+      }
+      form.closest(".modal-backdrop")?.remove();
+      render();
+      return notify(`${fullName(doctor)} assigned for aftercare.`);
     }
     if (type === "change-password") {
       if (serverAuthMode) {
@@ -2249,6 +2303,7 @@
       if (serverAuthMode && !offlineMode) await apiRequest("/api/auth/logout", { method: "POST" });
       localStorage.removeItem(SESSION_KEY);
       currentUser = null;
+      aftercareAssignments = null;
       aftercareCases = [];
       aftercareMessages = [];
       activeAftercarePair = null;
@@ -2298,6 +2353,7 @@
       render();
     } else if (action === "status") await setAppointmentStatus(button.dataset.id, button.dataset.status);
     else if (action === "reschedule") showReschedule(button.dataset.id);
+    else if (action === "assign-doctor") showAppointmentDoctorModal(button.dataset.id);
     else if (action === "add-staff") showStaffModal();
     else if (action === "add-doctor") showStaffModal("doctor");
     else if (action === "edit-doctor") showDoctorModal(button.dataset.id);
