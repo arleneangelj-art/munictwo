@@ -157,6 +157,13 @@ label.field { display: grid; gap: 7px; color: #66675f; font-size: 11px; font-wei
 .field input, .field select, .field textarea, .input { width: 100%; min-height: 43px; border: 1px solid var(--line); border-radius: 2px; outline: 0; background: var(--white); padding: 11px 12px; color: var(--ink); font-size: 13px; transition: border-color .2s, box-shadow .2s; }
 .field textarea { min-height: 105px; resize: vertical; }
 .field input:focus, .field select:focus, .field textarea:focus, .input:focus { border-color: var(--gold); box-shadow: 0 0 0 3px rgba(165,137,89,.1); }
+.booking-payment { display: grid; gap: 13px; padding: 14px; border: 1px solid var(--line); background: white; }
+.booking-payment-fee { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--muted); font-size: 12px; }
+.booking-payment-fee strong { color: var(--ink); font: 400 22px var(--serif); }
+.booking-payment-method { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 0; border: 0; }
+.booking-payment-method legend { margin-bottom: 8px; color: #66675f; font-size: 11px; font-weight: 600; letter-spacing: .04em; }
+.booking-payment-option { display: flex; align-items: center; gap: 8px; padding: 11px; border: 1px solid var(--line); color: var(--ink); font-size: 12px; cursor: pointer; }
+.booking-payment-option input { width: auto; min-height: 0; margin: 0; accent-color: var(--gold); }
 .leave-date-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 10px; }
 .leave-date-entry .button { min-height: 43px; white-space: nowrap; }
 .leave-date-list { display: grid; gap: 7px; max-height: 190px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }

@@ -79,7 +79,8 @@ test("patient consultation requests retry concurrent state updates without losin
     doctorId: "doctor-1",
     date: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
     time: "10:00",
-    notes: "First consultation"
+    notes: "First consultation",
+    paymentMethod: "gcash"
   };
 
   global.fetch = async (input, options) => {
@@ -111,11 +112,19 @@ test("patient consultation requests retry concurrent state updates without losin
       headers: { cookie, host: "clinic.test", origin: "https://clinic.test" },
       body: Buffer.from(JSON.stringify(appointment))
     };
+    const invalidPayment = await handleSupabaseApi({
+      ...request,
+      body: Buffer.from(JSON.stringify({ ...appointment, paymentMethod: "card" }))
+    });
+    assert.equal(invalidPayment.status, 400);
+
     const result = await handleSupabaseApi(request);
     assert.equal(result.status, 201);
     assert.equal(revision, 6);
     assert.equal(storedData.appointments.find((item) => item.id === "appt-existing").status, "confirmed");
     assert.equal(storedData.appointments.filter((item) => item.id === appointment.id).length, 1);
+    assert.equal(storedData.appointments.find((item) => item.id === appointment.id).paymentMethod, "gcash");
+    assert.equal(storedData.appointments.find((item) => item.id === appointment.id).consultationFee, 800);
     assert.equal(storedData.notifications.filter((item) => item.recipientId === doctor.id).length, 1);
     assert.equal(JSON.parse(result.body.toString("utf8")).data.appointments.length, 2);
 

@@ -9,6 +9,7 @@
   const OFFLINE_MEDIA_DELETE_KEY = "mune-clinic-offline-media-deletes-v1";
   const NOTIFICATION_READ_KEY = "mune-clinic-read-notifications-v1";
   const CLINIC_TIME_ZONE = "Asia/Manila";
+  const CONSULTATION_FEE_PHP = 800;
   const LEGACY_OFFLINE_BASELINE_MESSAGE = "This older offline backup has no complete merge baseline, so it cannot be safely synced automatically. Your changes remain saved on this device. Download and keep the backup, then contact your clinic administrator for manual recovery. Do not clear browser data or replace the online data.";
   const HOSTED_APP = !["localhost", "127.0.0.1", ""].includes(location.hostname);
   const MAX_IMAGE_SIZE = 3 * 1024 * 1024;
@@ -1385,7 +1386,7 @@
         : "";
     }).join("");
     const treatmentSelectOptions = treatmentOptions || `<option value="" selected disabled>No website treatments are currently available</option>`;
-    const body = `<form class="form-stack" data-form="booking">${patientOptions}<label class="field">Treatment<select name="serviceId" required>${treatmentSelectOptions}</select></label><label class="field">Preferred doctor<select name="doctorId"><option value="">Any available doctor</option>${doctorOptions}</select></label><div class="form-row"><label class="field">Preferred date<input type="date" name="date" required min="${dateInput(0)}" value="${dateInput(1)}" /></label><label class="field">Preferred time<select name="time" required>${["09:00", "09:30", "10:00", "10:30", "11:00", "11:30", "13:00", "13:30", "14:00", "14:30", "15:00", "15:30", "16:00"].map((time) => `<option value="${time}">${appointmentTime(time)}</option>`).join("")}</select></label></div><label class="field">Anything you’d like us to know? <span class="muted">(optional)</span><textarea name="notes" placeholder="Share any details that may help us prepare"></textarea></label><div class="user-notice">Your requested appointment will be confirmed by our patient care team.</div><div class="modal-footer"><button class="button button-dark" type="submit">Request appointment&nbsp; →</button></div></form>`;
+    const body = `<form class="form-stack" data-form="booking">${patientOptions}<label class="field">Treatment<select name="serviceId" required>${treatmentSelectOptions}</select></label><label class="field">Preferred doctor<select name="doctorId"><option value="">Any available doctor</option>${doctorOptions}</select></label><div class="form-row"><label class="field">Preferred date<input type="date" name="date" required min="${dateInput(0)}" value="${dateInput(1)}" /></label><label class="field">Preferred time<select name="time" required>${["09:00", "09:30", "10:00", "10:30", "11:00", "11:30", "13:00", "13:30", "14:00", "14:30", "15:00", "15:30", "16:00"].map((time) => `<option value="${time}">${appointmentTime(time)}</option>`).join("")}</select></label></div><section class="booking-payment" aria-label="Consultation payment"><div class="booking-payment-fee"><span>Consultation fee</span><strong>₱${CONSULTATION_FEE_PHP.toLocaleString("en-PH")}</strong></div><fieldset class="booking-payment-method"><legend>Payment method</legend><label class="booking-payment-option"><input type="radio" name="paymentMethod" value="gcash" required /> GCash</label><label class="booking-payment-option"><input type="radio" name="paymentMethod" value="cash" required /> Cash</label></fieldset></section><label class="field">Anything you’d like us to know? <span class="muted">(optional)</span><textarea name="notes" placeholder="Share any details that may help us prepare"></textarea></label><div class="user-notice">Your requested appointment will be confirmed by our patient care team.</div><div class="modal-footer"><button class="button button-dark" type="submit">Request appointment&nbsp; →</button></div></form>`;
     modal("Book a consultation", body);
   }
 
@@ -1838,9 +1839,11 @@
         return notify("Select a registered patient before booking.");
       }
       if (!values.date || values.date < dateInput(0)) return notify("Choose a date that has not passed.");
+      if (!["gcash", "cash"].includes(values.paymentMethod)) return notify("Choose GCash or cash as your payment method.");
       const appointment = {
         id: form.dataset.appointmentId || uniqueId("appt"), patientId, doctorId: values.doctorId || "", serviceId: values.serviceId,
-        date: values.date, time: values.time, notes: values.notes.trim(), status: "pending",
+        date: values.date, time: values.time, notes: values.notes.trim(), paymentMethod: values.paymentMethod,
+        consultationFee: CONSULTATION_FEE_PHP, status: "pending",
         createdAt: new Date().toISOString()
       };
       form.dataset.appointmentId = appointment.id;
