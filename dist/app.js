@@ -742,13 +742,15 @@
   function photoStyle(slot) {
     const photo = photoForSlot(slot);
     const url = photo && imageUrls[photo.id];
-    return url ? `style="background-image:url(&quot;${esc(url)}&quot;)"` : "";
+    if (!photo) return "";
+    return url ? `style="background-image:url(&quot;${esc(url)}&quot;)"` : `style="background-image:none"`;
   }
 
   function heroPhotoStyle() {
     const photo = photoForSlot("hero");
     const url = photo && imageUrls[photo.id];
-    return url ? `style="--hero-image:url(&quot;${esc(url)}&quot;)"` : "";
+    if (!photo) return "";
+    return url ? `style="--hero-image:url(&quot;${esc(url)}&quot;)"` : `style="--hero-image:none"`;
   }
 
   function getSessionUser() {
